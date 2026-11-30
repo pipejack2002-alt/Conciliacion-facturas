@@ -10,6 +10,7 @@ import { cellNum } from "./parse-excel.ts";
 import { conciliar } from "./conciliar.ts";
 import { getTaxInsight } from "./tax-insights.ts";
 import { parseTextBankExtract } from "./parse-bank-extract.ts";
+import { generateFiscalSupportPdfBytes } from "./fiscal-support-pdf.ts";
 import type { DianDoc, MovLine } from "./types.ts";
 
 describe("Nuevas Mejoras Integrales: XML UBL 2.1, Módulo 11, Multi-ERP, RADIAN y Multibanco", () => {
@@ -289,5 +290,36 @@ describe("Nuevas Mejoras Integrales: XML UBL 2.1, Módulo 11, Multi-ERP, RADIAN 
     assert.equal(parsed.items[1].credito, 0);
     assert.equal(parsed.items[2].debito, 16000);
     assert.equal(parsed.saldoFinal, 8484000);
+  });
+
+  it("genera soporte fiscal PDF vectorial seleccionable (%PDF-1.4) con CUFE y asiento PUC", () => {
+    const dianDocs: DianDoc[] = [
+      {
+        tipo: "Factura electrónica",
+        cufe: "73e20e72b89d982dd547d0abe5191516cea94efc920bb807fd71c30000112233",
+        folio: "482565",
+        prefijo: "POLS",
+        fechaEmision: "2026-09-09",
+        fechaRecepcion: "2026-09-09",
+        nitEmisor: "901495028",
+        nombreEmisor: "EVIMERIA PM S.A.S",
+        nitReceptor: "800148462",
+        nombreReceptor: "CI CARBONES DE SANTANDER S.A.S.",
+        iva: 0,
+        inc: 0,
+        total: 100000,
+        estadoDian: "Aprobado",
+        grupo: "Recibido",
+        formaPago: "1",
+      },
+    ];
+    const res = conciliar(dianDocs, [], "Septiembre 2026");
+    const row = res.rows.find((r) => r.estado !== "no_aplica")!;
+    const pdfBytes = generateFiscalSupportPdfBytes(row, res);
+    const header = new TextDecoder("ascii").decode(pdfBytes.subarray(0, 8));
+    assert.equal(header, "%PDF-1.4");
+    const fullAscii = new TextDecoder("latin1").decode(pdfBytes);
+    assert.ok(fullAscii.includes("POLS-482565"));
+    assert.ok(fullAscii.includes("73e20e72b89d982dd547d0abe5191516cea94efc920bb807fd71c30000112233"));
   });
 });

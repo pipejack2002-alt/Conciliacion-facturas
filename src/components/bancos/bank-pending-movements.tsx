@@ -286,26 +286,29 @@ export const BankPendingMovements = memo(function BankPendingMovements({
                 <button
                   type="button"
                   onClick={() => exportBancosSiigoXlsx(rows, bancoNombre, cuentaContable, allMovLines)}
-                  className="inline-flex items-center gap-1 rounded-xl border border-sky-500/30 bg-sky-500/10 px-2.5 py-2 text-xs font-bold text-sky-700 dark:text-sky-300 hover:bg-sky-500/20 transition shadow-2xs cursor-pointer whitespace-nowrap"
+                  className="inline-flex items-center gap-1.5 rounded-xl border border-line bg-bg-elevated px-3 py-2 text-xs font-bold text-ink hover:border-teal hover:text-teal transition shadow-2xs cursor-pointer whitespace-nowrap"
                   title="Descargar plantilla de causación bancaria en formato nativo Siigo Nube / Pyme (.xlsx)"
                 >
-                  <span>📘 Siigo</span>
+                  <span className="size-1.5 rounded-full bg-sky-500 shrink-0" />
+                  <span>Siigo</span>
                 </button>
                 <button
                   type="button"
                   onClick={() => exportBancosWorldOfficeXlsx(rows, bancoNombre, cuentaContable, allMovLines)}
-                  className="inline-flex items-center gap-1 rounded-xl border border-emerald-500/30 bg-emerald-500/10 px-2.5 py-2 text-xs font-bold text-emerald-700 dark:text-emerald-300 hover:bg-emerald-500/20 transition shadow-2xs cursor-pointer whitespace-nowrap"
+                  className="inline-flex items-center gap-1.5 rounded-xl border border-line bg-bg-elevated px-3 py-2 text-xs font-bold text-ink hover:border-teal hover:text-teal transition shadow-2xs cursor-pointer whitespace-nowrap"
                   title="Descargar plantilla de causación bancaria en formato nativo World Office (.xlsx)"
                 >
-                  <span>📗 World Office</span>
+                  <span className="size-1.5 rounded-full bg-emerald-500 shrink-0" />
+                  <span>World Office</span>
                 </button>
                 <button
                   type="button"
                   onClick={() => exportBancosHelisaXlsx(rows, bancoNombre, cuentaContable, allMovLines)}
-                  className="inline-flex items-center gap-1 rounded-xl border border-amber-500/30 bg-amber-500/10 px-2.5 py-2 text-xs font-bold text-amber-800 dark:text-amber-300 hover:bg-amber-500/20 transition shadow-2xs cursor-pointer whitespace-nowrap"
+                  className="inline-flex items-center gap-1.5 rounded-xl border border-line bg-bg-elevated px-3 py-2 text-xs font-bold text-ink hover:border-teal hover:text-teal transition shadow-2xs cursor-pointer whitespace-nowrap"
                   title="Descargar plantilla de causación bancaria en formato nativo Helisa GW (.xlsx)"
                 >
-                  <span>📙 Helisa</span>
+                  <span className="size-1.5 rounded-full bg-amber-500 shrink-0" />
+                  <span>Helisa</span>
                 </button>
                 <button
                   type="button"

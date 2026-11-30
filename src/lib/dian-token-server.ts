@@ -17,6 +17,7 @@ export interface DownloadDianInvoiceResult {
   wasEncrypted?: boolean;
   passwordUsed?: string | null;
   gatedByCloudflare?: boolean;
+  tokenExpiredOrInvalid?: boolean;
   needsTokenOrVisibleCheck?: boolean;
   error?: string;
 }
@@ -29,6 +30,17 @@ interface CachedDianCookieJar {
 const dianCookieCache = new Map<string, CachedDianCookieJar>();
 const DIAN_COOKIE_TTL_MS = 25 * 60 * 1000;
 
+/**
+ * Extrae una URL oficial https://catalogo-vpfe.dian.gov.co/... incluso si el usuario
+ * pegó todo el cuerpo del correo o texto alrededor del vínculo.
+ */
+export function extractDianAuthUrlFromInput(raw: string): string {
+  const trimmed = (raw || "").trim();
+  if (!trimmed) return "";
+  const match = trimmed.match(/https:\/\/catalogo-vpfe(?:-hab)?\.dian\.gov\.co\/[^\s"'<>]+/i);
+  return match ? match[0].replace(/[.,;)]+$/, "") : trimmed;
+}
+
 function isAllowedDianHost(rawUrl: string): boolean {
   try {
     const u = new URL(rawUrl);
@@ -36,6 +48,7 @@ function isAllowedDianHost(rawUrl: string): boolean {
     return (
       u.protocol === "https:" &&
       (host === "catalogo-vpfe.dian.gov.co" ||
+        host === "catalogo-vpfe-hab.dian.gov.co" ||
         host.endsWith(".dian.gov.co") ||
         host.endsWith(".blob.core.windows.net"))
     );
@@ -84,6 +97,21 @@ function isCloudflareChallengeResponse(res: Response, bodyPreview?: string): boo
   return false;
 }
 
+function isLoginOrErrorUrl(urlStr: string): boolean {
+  try {
+    const p = new URL(urlStr).pathname.toLowerCase();
+    return (
+      p.includes("/user/login") ||
+      p.includes("/user/companylogin") ||
+      p.includes("/user/personlogin") ||
+      p.includes("/user/authtokenerror") ||
+      p.endsWith("/error")
+    );
+  } catch {
+    return false;
+  }
+}
+
 function collectSetCookies(res: Response, jar: Map<string, string>): void {
   const anyHeaders = res.headers as unknown as { getSetCookie?: () => string[] };
   const rawList: string[] =
@@ -110,31 +138,50 @@ function serializeCookieJar(jar: Map<string, string>): string {
   return [...jar.entries()].map(([k, v]) => `${k}=${v}`).join("; ");
 }
 
-async function resolveDianSessionCookieHeader(
-  tokenUrl: string,
-): Promise<{ cookieHeader?: string; gatedByCloudflare?: boolean }> {
-  const trimmed = tokenUrl.trim();
-  if (!trimmed) return {};
-  if (!isAllowedDianHost(trimmed)) {
-    return {};
+function hasAuthenticatedCookie(jar: Map<string, string>): boolean {
+  for (const k of jar.keys()) {
+    const lower = k.toLowerCase();
+    if (
+      lower.includes("aspnet") ||
+      lower.includes("auth") ||
+      lower.includes("session") ||
+      lower.includes("identity") ||
+      lower.includes("token")
+    ) {
+      return true;
+    }
+  }
+  return false;
+}
+
+async function resolveDianSessionCookieHeader(tokenInput: string): Promise<{
+  cookieHeader?: string;
+  gatedByCloudflare?: boolean;
+  tokenExpiredOrInvalid?: boolean;
+}> {
+  const extracted = extractDianAuthUrlFromInput(tokenInput);
+  if (!extracted || !isAllowedDianHost(extracted)) {
+    return { tokenExpiredOrInvalid: true };
   }
 
-  const hash = createHash("sha256").update(trimmed).digest("hex");
+  const hash = createHash("sha256").update(extracted).digest("hex");
   const cached = dianCookieCache.get(hash);
   if (cached && cached.expiresAt > Date.now()) {
     return { cookieHeader: cached.cookieHeader };
   }
 
   const jar = new Map<string, string>();
-  let currentUrl = trimmed;
+  let currentUrl = extracted;
+  let landedOnLogin = false;
 
-  for (let hop = 0; hop < 5; hop++) {
+  for (let hop = 0; hop < 6; hop++) {
     if (!isAllowedDianHost(currentUrl)) break;
     const res = await fetch(currentUrl, {
       method: "GET",
       redirect: "manual",
       headers: {
         Accept: "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+        "Accept-Language": "es-CO,es;q=0.9",
         ...(jar.size > 0 ? { Cookie: serializeCookieJar(jar) } : {}),
       },
     });
@@ -144,15 +191,26 @@ async function resolveDianSessionCookieHeader(
     if (res.status >= 300 && res.status < 400) {
       const loc = res.headers.get("location");
       if (!loc) break;
-      currentUrl = new URL(loc, currentUrl).href;
+      const nextUrl = new URL(loc, currentUrl).href;
+      if (isLoginOrErrorUrl(nextUrl)) {
+        landedOnLogin = true;
+        break;
+      }
+      currentUrl = nextUrl;
       continue;
     }
 
     const contentType = (res.headers.get("content-type") || "").toLowerCase();
     if (contentType.includes("text/html")) {
-      const text = (await res.text()).slice(0, 4096);
+      const text = (await res.text()).slice(0, 6144);
       if (isCloudflareChallengeResponse(res, text)) {
         return { gatedByCloudflare: true };
+      }
+      if (
+        isLoginOrErrorUrl(currentUrl) ||
+        /token.*expirad|token.*inv[aá]lid|acceso no autorizado/i.test(text)
+      ) {
+        landedOnLogin = true;
       }
     } else if (isCloudflareChallengeResponse(res)) {
       return { gatedByCloudflare: true };
@@ -160,41 +218,47 @@ async function resolveDianSessionCookieHeader(
     break;
   }
 
-  if (jar.size > 0) {
-    const cookieHeader = serializeCookieJar(jar);
-    dianCookieCache.set(hash, {
-      cookieHeader,
-      expiresAt: Date.now() + DIAN_COOKIE_TTL_MS,
-    });
-    return { cookieHeader };
+  if (landedOnLogin || !hasAuthenticatedCookie(jar)) {
+    dianCookieCache.delete(hash);
+    return { tokenExpiredOrInvalid: true };
   }
 
-  return {};
+  const cookieHeader = serializeCookieJar(jar);
+  dianCookieCache.set(hash, {
+    cookieHeader,
+    expiresAt: Date.now() + DIAN_COOKIE_TTL_MS,
+  });
+  return { cookieHeader };
 }
 
 async function fetchDianDocumentBytes(
   endpointUrl: string,
   cookieHeader?: string,
-): Promise<{ bytes?: Uint8Array; kind?: "pdf" | "zip"; gatedByCloudflare?: boolean }> {
+): Promise<{ bytes?: Uint8Array; kind?: "pdf" | "zip"; gatedByCloudflare?: boolean; redirectedToLogin?: boolean }> {
   let currentUrl = endpointUrl;
 
-  for (let hop = 0; hop < 4; hop++) {
+  for (let hop = 0; hop < 5; hop++) {
     if (!isAllowedDianHost(currentUrl)) return {};
-    const useCookies = cookieHeader && new URL(currentUrl).hostname.endsWith("dian.gov.co");
+    const useCookies = Boolean(cookieHeader) && new URL(currentUrl).hostname.endsWith("dian.gov.co");
 
     const res = await fetch(currentUrl, {
       method: "GET",
       redirect: "manual",
       headers: {
         Accept: "application/pdf,application/zip,application/octet-stream,*/*",
-        ...(useCookies ? { Cookie: cookieHeader } : {}),
+        "Accept-Language": "es-CO,es;q=0.9",
+        ...(useCookies ? { Cookie: cookieHeader! } : {}),
       },
     });
 
     if (res.status >= 300 && res.status < 400) {
       const loc = res.headers.get("location");
       if (!loc) return {};
-      currentUrl = new URL(loc, currentUrl).href;
+      const nextUrl = new URL(loc, currentUrl).href;
+      if (isLoginOrErrorUrl(nextUrl)) {
+        return { redirectedToLogin: true };
+      }
+      currentUrl = nextUrl;
       continue;
     }
 
@@ -223,11 +287,56 @@ async function fetchDianDocumentBytes(
   return {};
 }
 
+async function discoverSignedUrlsFromDetailPage(
+  detailPageUrl: string,
+  cookieHeader: string,
+): Promise<{ urls: string[]; gatedByCloudflare?: boolean }> {
+  if (!isAllowedDianHost(detailPageUrl)) return { urls: [] };
+  const res = await fetch(detailPageUrl, {
+    method: "GET",
+    redirect: "manual",
+    headers: {
+      Accept: "text/html,application/xhtml+xml,*/*;q=0.8",
+      "Accept-Language": "es-CO,es;q=0.9",
+      Cookie: cookieHeader,
+    },
+  });
+
+  if (res.status >= 300 && res.status < 400) {
+    return { urls: [] };
+  }
+
+  const html = (await res.text().catch(() => "")).slice(0, 120_000);
+  if (isCloudflareChallengeResponse(res, html.slice(0, 4096))) {
+    return { urls: [], gatedByCloudflare: true };
+  }
+
+  const found = new Set<string>();
+  const addCandidate = (raw: string) => {
+    try {
+      const clean = raw.replace(/&amp;/g, "&").trim();
+      const full = new URL(clean, detailPageUrl).href;
+      if (isAllowedDianHost(full)) found.add(full);
+    } catch {}
+  };
+
+  for (const m of html.matchAll(
+    /(\/?Document\/(?:DownloadPDF|GetGraphicRepresentation|DownloadDocument|DownloadZipFiles|DownloadZipFilesEquivalente|GetFile)[^'"\s<>)]*)/gi,
+  )) {
+    if (m[1]) addCandidate(m[1]);
+  }
+  for (const m of html.matchAll(/(https:\/\/[^'"\s<>)]*\.blob\.core\.windows\.net\/[^'"\s<>)]+)/gi)) {
+    if (m[1]) addCandidate(m[1]);
+  }
+
+  return { urls: [...found] };
+}
+
 /**
- * Descarga y desbloquea una factura electrónica desde los endpoints oficiales de catalogo-vpfe.dian.gov.co
- * usando el enlace legítimo "Token Acceso DIAN" del contribuyente cuando está disponible.
- * Si el portal exige verificación humana Cloudflare Turnstile, detiene el intento sin evadir el reto
- * e informa al cliente para abrir la ventana visible asistida.
+ * Descarga y desbloquea una factura electrónica desde catalogo-vpfe.dian.gov.co
+ * utilizando el enlace oficial "Token Acceso DIAN" del correo del contribuyente.
+ * Nunca intenta evadir retos Cloudflare Turnstile; si el portal requiere verificación
+ * o el token expiró, devuelve el diagnóstico exacto al cliente.
  */
 export const downloadDianInvoiceServerFn = createServerFn({ method: "POST" })
   .validator((d: DownloadDianInvoicePayload) => d)
@@ -237,30 +346,70 @@ export const downloadDianInvoiceServerFn = createServerFn({ method: "POST" })
       return { ok: false, error: "CUFE inválido para consulta DIAN." };
     }
 
+    const rawTokenInput = String(data.dianAuthTokenUrl || "").trim();
+    if (!rawTokenInput) {
+      return {
+        ok: false,
+        needsTokenOrVisibleCheck: true,
+        error: "Conecta tu enlace oficial Token Acceso DIAN para descargar el PDF directamente.",
+      };
+    }
+
     try {
-      let cookieHeader: string | undefined;
-      if (data.dianAuthTokenUrl && data.dianAuthTokenUrl.trim()) {
-        const sessionRes = await resolveDianSessionCookieHeader(data.dianAuthTokenUrl);
-        if (sessionRes.gatedByCloudflare) {
-          return {
-            ok: false,
-            gatedByCloudflare: true,
-            needsTokenOrVisibleCheck: true,
-            error: "Cloudflare Turnstile requiere verificación visible en el navegador.",
-          };
-        }
-        cookieHeader = sessionRes.cookieHeader;
+      const sessionRes = await resolveDianSessionCookieHeader(rawTokenInput);
+      if (sessionRes.gatedByCloudflare) {
+        return {
+          ok: false,
+          gatedByCloudflare: true,
+          needsTokenOrVisibleCheck: true,
+          error:
+            "El firewall Cloudflare de la DIAN exige validación desde tu navegador local (bloquea IPs de servidores en la nube).",
+        };
+      }
+      if (sessionRes.tokenExpiredOrInvalid || !sessionRes.cookieHeader) {
+        return {
+          ok: false,
+          tokenExpiredOrInvalid: true,
+          needsTokenOrVisibleCheck: true,
+          error:
+            "El enlace Token Acceso DIAN expiró o ya fue abierto en otro navegador. Solicita uno nuevo en la DIAN y copia el enlace del botón 'Ingrese aquí' sin abrirlo antes.",
+        };
       }
 
+      const cookieHeader = sessionRes.cookieHeader;
       const enc = encodeURIComponent(cleanCufe);
       const endpoints = [
         `https://catalogo-vpfe.dian.gov.co/Document/DownloadPDF?trackId=${enc}`,
         `https://catalogo-vpfe.dian.gov.co/Document/GetGraphicRepresentation?trackId=${enc}`,
-        `https://catalogo-vpfe.dian.gov.co/Document/DownloadZipFilesEquivalente?trackId=${enc}`,
         `https://catalogo-vpfe.dian.gov.co/Document/DownloadZipFiles?trackId=${enc}`,
+        `https://catalogo-vpfe.dian.gov.co/Document/DownloadZipFilesEquivalente?trackId=${enc}`,
+        `https://catalogo-vpfe.dian.gov.co/Document/GetFile?trackId=${enc}`,
       ];
 
       let sawCloudflareGate = false;
+      let sawRedirectToLogin = false;
+
+      const tryUnpackAndDecrypt = async (
+        bytes: Uint8Array,
+        kind: "pdf" | "zip",
+      ): Promise<DownloadDianInvoiceResult | null> => {
+        let pdfBytes = bytes;
+        if (kind === "zip") {
+          const extracted = await extractPdfsFromZipBuffer(
+            bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer,
+          );
+          if (extracted.length === 0) return null;
+          pdfBytes = extracted[0].pdfBytes;
+        }
+        const decrypted = await decryptPdfNativeBytes(pdfBytes, data.passwords || []);
+        return {
+          ok: true,
+          base64Pdf: Buffer.from(decrypted.pdfBytes).toString("base64"),
+          filename: data.filename || "Factura_DIAN_SIN_CLAVE.pdf",
+          wasEncrypted: decrypted.wasEncrypted,
+          passwordUsed: decrypted.passwordUsed,
+        };
+      };
 
       for (const url of endpoints) {
         const res = await fetchDianDocumentBytes(url, cookieHeader);
@@ -268,39 +417,75 @@ export const downloadDianInvoiceServerFn = createServerFn({ method: "POST" })
           sawCloudflareGate = true;
           break;
         }
-        if (res.bytes && res.kind) {
-          let pdfBytes = res.bytes;
-          if (res.kind === "zip") {
-            const extracted = await extractPdfsFromZipBuffer(res.bytes.buffer as ArrayBuffer);
-            if (extracted.length === 0) continue;
-            pdfBytes = extracted[0].pdfBytes;
-          }
-
-          const decrypted = await decryptPdfNativeBytes(pdfBytes, data.passwords || []);
-          const finalBytes = decrypted.pdfBytes;
-          return {
-            ok: true,
-            base64Pdf: Buffer.from(finalBytes).toString("base64"),
-            filename: data.filename || "Factura_DIAN_SIN_CLAVE.pdf",
-            wasEncrypted: decrypted.wasEncrypted,
-            passwordUsed: decrypted.passwordUsed,
-          };
+        if (res.redirectedToLogin) {
+          sawRedirectToLogin = true;
         }
+        if (res.bytes && res.kind) {
+          const out = await tryUnpackAndDecrypt(res.bytes, res.kind);
+          if (out) return out;
+        }
+      }
+
+      // Si los endpoints directos requieren URL firmada desde la vista de detalle autenticada:
+      if (!sawCloudflareGate) {
+        const detailPages = [
+          `https://catalogo-vpfe.dian.gov.co/Document/Details?trackId=${enc}`,
+          `https://catalogo-vpfe.dian.gov.co/Document/ShowDocumentToPublic/${enc}`,
+        ];
+        for (const detailUrl of detailPages) {
+          const discovered = await discoverSignedUrlsFromDetailPage(detailUrl, cookieHeader);
+          if (discovered.gatedByCloudflare) {
+            sawCloudflareGate = true;
+            break;
+          }
+          for (const signedUrl of discovered.urls) {
+            const res = await fetchDianDocumentBytes(signedUrl, cookieHeader);
+            if (res.gatedByCloudflare) {
+              sawCloudflareGate = true;
+              break;
+            }
+            if (res.bytes && res.kind) {
+              const out = await tryUnpackAndDecrypt(res.bytes, res.kind);
+              if (out) return out;
+            }
+          }
+          if (sawCloudflareGate) break;
+        }
+      }
+
+      if (sawCloudflareGate) {
+        return {
+          ok: false,
+          gatedByCloudflare: true,
+          needsTokenOrVisibleCheck: true,
+          error:
+            "La DIAN bloqueó la petición desde la nube con Cloudflare Turnstile. Usa Carpeta Auto-Desbloqueo para descargarla desde tu IP local.",
+        };
+      }
+
+      if (sawRedirectToLogin) {
+        const hash = createHash("sha256").update(extractDianAuthUrlFromInput(rawTokenInput)).digest("hex");
+        dianCookieCache.delete(hash);
+        return {
+          ok: false,
+          tokenExpiredOrInvalid: true,
+          needsTokenOrVisibleCheck: true,
+          error:
+            "La sesión de tu Token Acceso DIAN expiró en la DIAN. Solicita un nuevo enlace al correo y pégalo aquí.",
+        };
       }
 
       return {
         ok: false,
-        gatedByCloudflare: sawCloudflareGate,
         needsTokenOrVisibleCheck: true,
-        error: sawCloudflareGate
-          ? "La DIAN protege esta consulta con verificación humana Cloudflare Turnstile."
-          : "Se requiere Token Acceso DIAN activo o descarga en ventana visible.",
+        error:
+          "La DIAN no entregó representación gráfica PDF directa para este CUFE (puede ser un documento solo XML o de otro contribuyente).",
       };
     } catch (err: any) {
       return {
         ok: false,
         needsTokenOrVisibleCheck: true,
-        error: String(err?.message || "No se pudo conectar directamente con la DIAN."),
+        error: String(err?.message || "No se pudo establecer conexión con catalogo-vpfe.dian.gov.co."),
       };
     }
   });

@@ -345,23 +345,26 @@ export function AsientoContableModal({
                   <button
                     type="button"
                     onClick={() => exportBancosSiigoXlsx([row], bancoNombre, cuentaContable, allMovLines)}
-                    className="inline-flex items-center gap-1.5 rounded-lg border border-sky-500/30 bg-sky-500/10 px-2.5 py-1.5 text-[11px] font-bold text-sky-700 dark:text-sky-300 hover:bg-sky-500/20 transition cursor-pointer"
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-line bg-bg-elevated px-2.5 py-1.5 text-[11px] font-bold text-ink hover:border-teal hover:text-teal transition cursor-pointer"
                   >
-                    📘 Siigo (.xlsx)
+                    <span className="size-1.5 rounded-full bg-sky-500 shrink-0" />
+                    <span>Siigo (.xlsx)</span>
                   </button>
                   <button
                     type="button"
                     onClick={() => exportBancosWorldOfficeXlsx([row], bancoNombre, cuentaContable, allMovLines)}
-                    className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-500/30 bg-emerald-500/10 px-2.5 py-1.5 text-[11px] font-bold text-emerald-700 dark:text-emerald-300 hover:bg-emerald-500/20 transition cursor-pointer"
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-line bg-bg-elevated px-2.5 py-1.5 text-[11px] font-bold text-ink hover:border-teal hover:text-teal transition cursor-pointer"
                   >
-                    📗 World Office (.xlsx)
+                    <span className="size-1.5 rounded-full bg-emerald-500 shrink-0" />
+                    <span>World Office (.xlsx)</span>
                   </button>
                   <button
                     type="button"
                     onClick={() => exportBancosHelisaXlsx([row], bancoNombre, cuentaContable, allMovLines)}
-                    className="inline-flex items-center gap-1.5 rounded-lg border border-amber-500/30 bg-amber-500/10 px-2.5 py-1.5 text-[11px] font-bold text-amber-800 dark:text-amber-300 hover:bg-amber-500/20 transition cursor-pointer"
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-line bg-bg-elevated px-2.5 py-1.5 text-[11px] font-bold text-ink hover:border-teal hover:text-teal transition cursor-pointer"
                   >
-                    📙 Helisa (.xlsx)
+                    <span className="size-1.5 rounded-full bg-amber-500 shrink-0" />
+                    <span>Helisa (.xlsx)</span>
                   </button>
                 </div>
               </div>

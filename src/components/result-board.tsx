@@ -35,7 +35,10 @@ import { exportWorldOfficeTemplateXlsx } from "@/lib/export-worldoffice";
 import { exportHelisaTemplateXlsx } from "@/lib/export-helisa";
 import { exportExtraErpTemplateXlsx, type ExtraErpFormat } from "@/lib/export-multi-erp";
 import { getTaxInsight } from "@/lib/tax-insights";
-import { downloadDianInvoiceServerFn } from "@/lib/dian-token-server";
+import { downloadDianInvoiceServerFn, extractDianAuthUrlFromInput } from "@/lib/dian-token-server";
+import { downloadFiscalSupportPdf } from "@/lib/fiscal-support-pdf";
+import { consumePendingUploadedDianPdfs } from "@/lib/parse-dian-xml";
+import { DianDirectConnectModal } from "./board/dian-direct-connect-modal";
 import {
   getNitSinDv,
   buildCandidatePasswordsForDianPdf,
@@ -156,6 +159,11 @@ export function ResultBoard() {
     }
   });
   const [showTokenBar, setShowTokenBar] = useState(false);
+  const [connectModalState, setConnectModalState] = useState<{
+    row: ConciliacionRow;
+    diagnosticMessage?: string | null;
+    gatedByCloudflare?: boolean;
+  } | null>(null);
   const [watchDirHandle, setWatchDirHandle] = useState<any | null>(null);
   const [watchDirName, setWatchDirName] = useState<string>("");
   const [downloadingIds, setDownloadingIds] = useState<Set<string>>(new Set());
@@ -272,7 +280,7 @@ export function ResultBoard() {
 
           if (unlockedItemsBatch.length > 0) {
             flash(
-              `🔓 PDF desbloqueado automáticamente: "${unlockedItemsBatch[0].unlockedFileName}" guardado en "${watchDirName}" (archivo con clave eliminado).`,
+              `PDF desbloqueado automáticamente: "${unlockedItemsBatch[0].unlockedFileName}" guardado en "${watchDirName}" (archivo con clave eliminado).`,
             );
           }
         }
@@ -289,10 +297,46 @@ export function ResultBoard() {
     };
   }, [watchDirHandle, watchDirName, result, allSessionPasswords, saveUnlockedItemToBoard, flash]);
 
+  // Si el usuario subió paquetes .ZIP de la DIAN en la pantalla inicial que traían PDFs con clave adentro, desbloquearlos al instante
+  useEffect(() => {
+    if (!result) return;
+    const pendingZipPdfs = consumePendingUploadedDianPdfs();
+    if (pendingZipPdfs.length === 0) return;
+
+    let cancelled = false;
+    (async () => {
+      let count = 0;
+      for (const entry of pendingZipPdfs) {
+        if (cancelled) break;
+        try {
+          const buf = entry.pdfBytes.buffer.slice(
+            entry.pdfBytes.byteOffset,
+            entry.pdfBytes.byteOffset + entry.pdfBytes.byteLength,
+          ) as ArrayBuffer;
+          const u = await unlockDianPdfBuffer(buf, entry.fileName, allSessionPasswords, {
+            allRows: result.rows,
+            includeSinClaveSuffix: true,
+          });
+          await saveUnlockedItemToBoard(u, undefined, false);
+          count++;
+        } catch {
+          // ignorar entradas corruptas
+        }
+      }
+      if (count > 0 && !cancelled) {
+        flash(`${count} factura(s) PDF extraídas del paquete .ZIP y desbloqueadas listas para descarga en 1 clic.`);
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [result, allSessionPasswords, saveUnlockedItemToBoard, flash]);
+
   const handleConnectWatchFolder = useCallback(async () => {
     const win = window as any;
     if (typeof win.showDirectoryPicker !== "function") {
-      flash("Usa Chrome o Edge para conectar tu carpeta Descargas, o haz clic en 'Token DIAN' arriba.");
+      flash("Usa Chrome o Edge para conectar tu carpeta Descargas, o conecta tu enlace Token DIAN.");
       return;
     }
     try {
@@ -301,29 +345,107 @@ export function ResultBoard() {
       setWatchDirHandle(handle);
       setWatchDirName(handle.name || "Descargas");
       flash(
-        `📂 Carpeta "${handle.name}" conectada: cualquier factura con clave que guardes allí quedará _SIN_CLAVE.pdf automáticamente y se borrará la bloqueada.`,
+        `Carpeta "${handle.name}" conectada: cualquier factura con clave que guardes allí quedará _SIN_CLAVE.pdf automáticamente y se borrará la bloqueada.`,
       );
     } catch {
       // cancelado
     }
   }, [flash]);
 
+  const handleDropLockedFilesInline = useCallback(
+    async (files: FileList, preferredRow: ConciliacionRow) => {
+      if (!result || files.length === 0) return;
+      let count = 0;
+      for (let i = 0; i < files.length; i++) {
+        const file = files[i];
+        const lower = file.name.toLowerCase();
+        const buf = await file.arrayBuffer();
+        if (lower.endsWith(".zip")) {
+          const extracted = await extractPdfsFromZipBuffer(buf);
+          for (const entry of extracted) {
+            const u = await unlockDianPdfBuffer(entry.pdfBytes, entry.fileName, allSessionPasswords, {
+              preferredDocNumero: extracted.length === 1 ? preferredRow.numero : undefined,
+              allRows: result.rows,
+              includeSinClaveSuffix: true,
+            });
+            await saveUnlockedItemToBoard(
+              u,
+              extracted.length === 1 ? preferredRow.cufe : undefined,
+              true,
+            );
+            count++;
+          }
+        } else if (lower.endsWith(".pdf")) {
+          const u = await unlockDianPdfBuffer(buf, file.name, allSessionPasswords, {
+            preferredDocNumero: files.length === 1 ? preferredRow.numero : undefined,
+            allRows: result.rows,
+            includeSinClaveSuffix: true,
+          });
+          await saveUnlockedItemToBoard(u, files.length === 1 ? preferredRow.cufe : undefined, true);
+          count++;
+        }
+      }
+      if (count > 0) {
+        flash(`${count} factura(s) PDF desbloqueadas y descargadas sin contraseña.`);
+      }
+    },
+    [result, allSessionPasswords, saveUnlockedItemToBoard, flash],
+  );
+
+  const handleOpenManualDianLookup = useCallback(
+    (row: ConciliacionRow) => {
+      if (!result || !row.cufe) return;
+      const nitRec = getNitSinDv(result.company.nit);
+      const nitEmi = getNitSinDv(row.nitContraparte);
+      lastRequestedRowRef.current = row;
+      try {
+        void navigator.clipboard.writeText(nitRec || nitEmi || row.cufe);
+      } catch {}
+      openDianAssistedAutoUnlockWindow({
+        cufe: row.cufe,
+        nitReceptor: nitRec,
+        nitEmisor: nitEmi,
+        docNumero: row.numero,
+      });
+      flash(
+        watchDirHandle
+          ? `NIT ${nitRec || nitEmi} copiado al portapapeles. Al guardar el PDF en "${watchDirName}", se quitará la clave automáticamente.`
+          : `Consulta oficial DIAN abierta (NIT ${nitRec || nitEmi} copiado al portapapeles).`,
+      );
+    },
+    [result, watchDirHandle, watchDirName, flash],
+  );
+
   const handleDirectDownloadPdf = useCallback(
-    async (row: ConciliacionRow, silentBatch = false): Promise<boolean> => {
+    async (
+      row: ConciliacionRow,
+      options?: { silentBatch?: boolean; overrideTokenUrl?: string },
+    ): Promise<boolean> => {
       if (!result || !row.cufe) return false;
+      const silentBatch = Boolean(options?.silentBatch);
       const cufeKey = row.cufe.toLowerCase();
 
-      // Si ya fue desbloqueada en esta sesión, descargar al instante en 1 clic
+      // 1. Si ya fue desbloqueada en esta sesión, descargar al instante en 1 clic
       if (unlockedByCufe[cufeKey]) {
         downloadUnlockedPdf(unlockedByCufe[cufeKey]);
         if (!silentBatch) {
-          flash(`⬇️ Descargando ${unlockedByCufe[cufeKey].unlockedFileName} (sin contraseña)`);
+          flash(`Descargando ${unlockedByCufe[cufeKey].unlockedFileName} (sin contraseña)`);
         }
         return true;
       }
 
-      const nitRec = getNitSinDv(result.company.nit);
-      const nitEmi = getNitSinDv(row.nitContraparte);
+      const activeToken = extractDianAuthUrlFromInput(
+        options?.overrideTokenUrl !== undefined ? options.overrideTokenUrl : dianTokenUrl,
+      );
+
+      // 2. Si aún no hay Token Acceso DIAN conectado, abrir el diálogo limpio dentro de la app (nunca un popup externo sorpresa)
+      if (!activeToken) {
+        if (!silentBatch) {
+          setConnectModalState({ row, diagnosticMessage: null, gatedByCloudflare: false });
+        }
+        return false;
+      }
+
       const cleanSupplier = (row.nombreContraparte || "")
         .replace(/[^A-Za-z0-9]+/g, "_")
         .replace(/^_+|_+$/g, "")
@@ -340,11 +462,10 @@ export function ResultBoard() {
       setDownloadingIds((prev) => new Set(prev).add(row.id));
 
       try {
-        // 1. Intentar descarga directa en servidor (con sesión Token Acceso DIAN si fue conectada)
         const serverRes = await downloadDianInvoiceServerFn({
           data: {
             cufe: row.cufe,
-            dianAuthTokenUrl: dianTokenUrl.trim() || undefined,
+            dianAuthTokenUrl: activeToken,
             passwords: rowPasswords,
             filename: fileName,
           },
@@ -366,36 +487,27 @@ export function ResultBoard() {
           };
           await saveUnlockedItemToBoard(unlockedObj, row.cufe, !silentBatch);
           if (!silentBatch) {
-            flash(`🔓 ¡Factura ${fileName} descargada directamente y SIN contraseña!`);
+            flash(`Factura ${fileName} descargada directamente y sin contraseña.`);
           }
           return true;
         }
 
-        // 2. Si el portal DIAN exige verificación visible Cloudflare Turnstile o aún no se pegó Token DIAN:
         if (!silentBatch) {
-          try {
-            await navigator.clipboard.writeText(nitRec || nitEmi || row.cufe);
-          } catch {}
-          openDianAssistedAutoUnlockWindow({
-            cufe: row.cufe,
-            nitReceptor: nitRec,
-            nitEmisor: nitEmi,
-            docNumero: row.numero,
+          setConnectModalState({
+            row,
+            diagnosticMessage:
+              serverRes.error ||
+              "No fue posible descargar el PDF directamente desde la DIAN con el token actual.",
+            gatedByCloudflare: Boolean(serverRes.gatedByCloudflare),
           });
-          flash(
-            watchDirHandle
-              ? `⚡ CUFE listo y NIT (${nitRec || nitEmi}) copiado: al guardarla en "${watchDirName}", se quitará la clave y se borrará el bloqueado enseguida.`
-              : `⚡ Ventana DIAN abierta (CUFE listo y NIT ${nitRec || nitEmi} copiado). Tip: activa "Carpeta Auto-Desbloqueo" o pega tu "Token DIAN" arriba para descarga directa.`,
-          );
         }
         return false;
-      } catch {
+      } catch (err: any) {
         if (!silentBatch) {
-          openDianAssistedAutoUnlockWindow({
-            cufe: row.cufe,
-            nitReceptor: nitRec,
-            nitEmisor: nitEmi,
-            docNumero: row.numero,
+          setConnectModalState({
+            row,
+            diagnosticMessage: String(err?.message || "Error de conexión con el servidor DIAN."),
+            gatedByCloudflare: false,
           });
         }
         return false;
@@ -407,33 +519,38 @@ export function ResultBoard() {
         });
       }
     },
-    [result, unlockedByCufe, dianTokenUrl, watchDirHandle, watchDirName, saveUnlockedItemToBoard, flash],
+    [result, unlockedByCufe, dianTokenUrl, saveUnlockedItemToBoard, flash],
   );
 
   const handleBatchDownloadPdfs = useCallback(
     async (rowsToDownload: ConciliacionRow[]) => {
       if (rowsToDownload.length === 0) return;
       if (!dianTokenUrl.trim()) {
-        setShowTokenBar(true);
-        flash(
-          "🔑 Pega arriba tu enlace 'Token Acceso DIAN' del correo para descargar múltiples facturas PDF de una sola vez.",
-        );
+        setConnectModalState({
+          row: rowsToDownload[0],
+          diagnosticMessage:
+            "Conecta tu enlace oficial Token Acceso DIAN para descargar múltiples facturas PDF de una sola vez.",
+          gatedByCloudflare: false,
+        });
         return;
       }
       let okCount = 0;
       for (let i = 0; i < rowsToDownload.length; i++) {
-        const ok = await handleDirectDownloadPdf(rowsToDownload[i], true);
+        const ok = await handleDirectDownloadPdf(rowsToDownload[i], { silentBatch: true });
         if (ok) okCount++;
         else if (i === 0) {
-          flash(
-            "⚠️ La DIAN solicitó verificación humana Cloudflare Turnstile o el Token DIAN expiró. Descárgalas desde el botón PDF de la fila con Carpeta Auto-Desbloqueo activa.",
-          );
+          setConnectModalState({
+            row: rowsToDownload[0],
+            diagnosticMessage:
+              "La sesión del Token Acceso DIAN expiró o la DIAN exige verificación Cloudflare desde tu navegador.",
+            gatedByCloudflare: true,
+          });
           return;
         }
       }
       if (okCount > 0) {
         flash(
-          `🎉 ${okCount} facturas PDF descargadas y desbloqueadas. Haz clic en "ZIP Sin Clave (${okCount})" arriba para guardarlas juntas.`,
+          `${okCount} facturas PDF descargadas y desbloqueadas. Haz clic en "ZIP Sin Clave (${okCount})" arriba para guardarlas juntas.`,
         );
       }
     },
@@ -768,7 +885,7 @@ export function ResultBoard() {
               onClick={() => {
                 const safeComp = (result.company.nombre || "DIAN").replace(/[^A-Za-z0-9]+/g, "_").slice(0, 18);
                 downloadUnlockedPdfsBundleZip(unlockedList, `Facturas_Sin_Clave_${safeComp}.zip`);
-                flash(`📦 Descargando .ZIP con ${unlockedList.length} facturas PDF sin contraseña.`);
+                flash(`Descargando .ZIP con ${unlockedList.length} facturas PDF sin contraseña.`);
               }}
               className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 px-3 text-xs font-bold text-white transition shadow-sm cursor-pointer"
             >
@@ -1199,7 +1316,10 @@ export function ResultBoard() {
         {showShortcutsHelp && (
           <div className="flex items-center justify-between gap-2 rounded-lg border border-teal/30 bg-teal-soft/40 px-3.5 py-2 text-xs text-ink animate-in fade-in">
             <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
-              <span className="font-semibold text-teal">⌨️ Atajos de teclado:</span>
+              <span className="font-semibold text-teal inline-flex items-center gap-1.5">
+                <Keyboard className="size-3.5" />
+                <span>Atajos de teclado:</span>
+              </span>
               <span><kbd className="rounded bg-bg border border-line px-1.5 py-0.5 font-mono text-[10px]">↓</kbd> / <kbd className="rounded bg-bg border border-line px-1.5 py-0.5 font-mono text-[10px]">j</kbd> Siguiente</span>
               <span><kbd className="rounded bg-bg border border-line px-1.5 py-0.5 font-mono text-[10px]">↑</kbd> / <kbd className="rounded bg-bg border border-line px-1.5 py-0.5 font-mono text-[10px]">k</kbd> Anterior</span>
               <span><kbd className="rounded bg-bg border border-line px-1.5 py-0.5 font-mono text-[10px]">V</kbd> / <kbd className="rounded bg-bg border border-line px-1.5 py-0.5 font-mono text-[10px]">Espacio</kbd> Validar</span>
@@ -1355,51 +1475,58 @@ export function ResultBoard() {
             <button
               type="button"
               onClick={() => handleExportErp("siigo", "Siigo")}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-teal/40 bg-bg-surface px-3 py-1.5 text-xs font-semibold text-teal hover:bg-teal hover:text-white transition shadow-2xs cursor-pointer"
+              className="inline-flex items-center gap-1.5 rounded-lg border border-line bg-bg-surface px-3 py-1.5 text-xs font-semibold text-ink hover:border-teal hover:text-teal transition shadow-2xs cursor-pointer"
             >
-              <span>📘 Siigo</span>
+              <span className="size-1.5 rounded-full bg-sky-500 shrink-0" />
+              <span>Siigo</span>
             </button>
             <button
               type="button"
               onClick={() => handleExportErp("siigo_nube", "Siigo Nube")}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-teal/40 bg-bg-surface px-3 py-1.5 text-xs font-semibold text-teal hover:bg-teal hover:text-white transition shadow-2xs cursor-pointer"
+              className="inline-flex items-center gap-1.5 rounded-lg border border-line bg-bg-surface px-3 py-1.5 text-xs font-semibold text-ink hover:border-teal hover:text-teal transition shadow-2xs cursor-pointer"
             >
-              <span>☁️ Siigo Nube</span>
+              <span className="size-1.5 rounded-full bg-cyan-500 shrink-0" />
+              <span>Siigo Nube</span>
             </button>
             <button
               type="button"
               onClick={() => handleExportErp("world_office", "World Office")}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-teal/40 bg-bg-surface px-3 py-1.5 text-xs font-semibold text-teal hover:bg-teal hover:text-white transition shadow-2xs cursor-pointer"
+              className="inline-flex items-center gap-1.5 rounded-lg border border-line bg-bg-surface px-3 py-1.5 text-xs font-semibold text-ink hover:border-teal hover:text-teal transition shadow-2xs cursor-pointer"
             >
-              <span>📗 World Office</span>
+              <span className="size-1.5 rounded-full bg-emerald-500 shrink-0" />
+              <span>World Office</span>
             </button>
             <button
               type="button"
               onClick={() => handleExportErp("helisa", "Helisa")}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-teal/40 bg-bg-surface px-3 py-1.5 text-xs font-semibold text-teal hover:bg-teal hover:text-white transition shadow-2xs cursor-pointer"
+              className="inline-flex items-center gap-1.5 rounded-lg border border-line bg-bg-surface px-3 py-1.5 text-xs font-semibold text-ink hover:border-teal hover:text-teal transition shadow-2xs cursor-pointer"
             >
-              <span>📙 Helisa</span>
+              <span className="size-1.5 rounded-full bg-amber-500 shrink-0" />
+              <span>Helisa</span>
             </button>
             <button
               type="button"
               onClick={() => handleExportErp("alegra", "Alegra")}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-teal/40 bg-bg-surface px-3 py-1.5 text-xs font-semibold text-teal hover:bg-teal hover:text-white transition shadow-2xs cursor-pointer"
+              className="inline-flex items-center gap-1.5 rounded-lg border border-line bg-bg-surface px-3 py-1.5 text-xs font-semibold text-ink hover:border-teal hover:text-teal transition shadow-2xs cursor-pointer"
             >
-              <span>🟦 Alegra</span>
+              <span className="size-1.5 rounded-full bg-teal-500 shrink-0" />
+              <span>Alegra</span>
             </button>
             <button
               type="button"
               onClick={() => handleExportErp("loggro", "Loggro")}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-teal/40 bg-bg-surface px-3 py-1.5 text-xs font-semibold text-teal hover:bg-teal hover:text-white transition shadow-2xs cursor-pointer"
+              className="inline-flex items-center gap-1.5 rounded-lg border border-line bg-bg-surface px-3 py-1.5 text-xs font-semibold text-ink hover:border-teal hover:text-teal transition shadow-2xs cursor-pointer"
             >
-              <span>🟪 Loggro</span>
+              <span className="size-1.5 rounded-full bg-indigo-500 shrink-0" />
+              <span>Loggro</span>
             </button>
             <button
               type="button"
               onClick={() => handleExportErp("siesa", "Siesa / CGUno")}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-teal/40 bg-bg-surface px-3 py-1.5 text-xs font-semibold text-teal hover:bg-teal hover:text-white transition shadow-2xs cursor-pointer"
+              className="inline-flex items-center gap-1.5 rounded-lg border border-line bg-bg-surface px-3 py-1.5 text-xs font-semibold text-ink hover:border-teal hover:text-teal transition shadow-2xs cursor-pointer"
             >
-              <span>🏢 Siesa</span>
+              <span className="size-1.5 rounded-full bg-slate-500 shrink-0" />
+              <span>Siesa</span>
             </button>
           </div>
         </div>
@@ -1482,6 +1609,33 @@ export function ResultBoard() {
             setDianUnlockerRow(r);
             setShowDianUnlockerModal(true);
           }}
+        />
+      ) : null}
+
+      {connectModalState ? (
+        <DianDirectConnectModal
+          row={connectModalState.row}
+          result={result}
+          initialTokenUrl={dianTokenUrl}
+          diagnosticMessage={connectModalState.diagnosticMessage}
+          gatedByCloudflare={connectModalState.gatedByCloudflare}
+          watchDirName={watchDirName}
+          isBusy={downloadingIds.has(connectModalState.row.id)}
+          onClose={() => setConnectModalState(null)}
+          onSaveAndDownloadWithToken={async (cleanUrl, targetRow) => {
+            setDianTokenUrl(cleanUrl);
+            try {
+              sessionStorage.setItem("conciliador_dian_auth_token_url_v1", cleanUrl);
+            } catch {}
+            return await handleDirectDownloadPdf(targetRow, { overrideTokenUrl: cleanUrl });
+          }}
+          onDownloadFiscalSupportPdf={(targetRow) => {
+            const fname = downloadFiscalSupportPdf(targetRow, result);
+            flash(`Descargado soporte fiscal vectorial "${fname}".`);
+          }}
+          onDropLockedFiles={handleDropLockedFilesInline}
+          onConnectWatchFolder={handleConnectWatchFolder}
+          onOpenManualDianLookup={handleOpenManualDianLookup}
         />
       ) : null}
 

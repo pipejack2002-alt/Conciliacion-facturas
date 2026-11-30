@@ -352,7 +352,7 @@ export function TributoAuthGuardian({ children }: TributoAuthGuardianProps) {
                   href={TRIBUTO_LOGIN_URL}
                   className="flex-1 inline-flex items-center justify-center gap-2 rounded-xl bg-teal-700 hover:bg-teal-800 active:bg-teal-900 text-white font-bold py-3.5 px-6 shadow-lg shadow-teal-900/20 transition-all text-sm group"
                 >
-                  <span>🚀 Iniciar Sesión en TributoApp</span>
+                  <span>Iniciar Sesión en TributoApp</span>
                   <ArrowRight className="size-4 group-hover:translate-x-0.5 transition-transform" />
                 </a>
 
@@ -362,7 +362,7 @@ export function TributoAuthGuardian({ children }: TributoAuthGuardianProps) {
                   rel="noopener noreferrer"
                   className="inline-flex items-center justify-center gap-2 rounded-xl border border-slate-300 hover:border-slate-400 bg-slate-50 hover:bg-slate-100 text-slate-800 font-semibold py-3.5 px-6 transition-all text-sm"
                 >
-                  <span>👑 Conoce los Planes Disponibles</span>
+                  <span>Conoce los Planes Disponibles</span>
                   <ExternalLink className="size-4 text-slate-500" />
                 </a>
               </div>

@@ -224,8 +224,9 @@ export function DetailDrawer({
         {row.linked.length ? (
           <div className="mt-4 rounded-xl border border-teal/20 bg-teal-soft/40 p-3.5 text-xs shadow-xs">
             <div className="flex items-center gap-1.5 font-bold mb-2.5">
+              <Link2 className="size-3.5 text-teal shrink-0" />
               <span className="text-teal-deep font-extrabold text-sm">
-                {row.estado === "solo_siigo" ? "📄 Facturas del Tercero en DIAN:" : "🔗 Documento Relacionado:"}
+                {row.estado === "solo_siigo" ? "Facturas del Tercero en DIAN:" : "Documento Relacionado:"}
               </span>
             </div>
             <div className="space-y-2">
@@ -460,9 +461,10 @@ export function DetailDrawer({
                         exportSiigoTemplateXlsx([row], result.company, result.periodLabel, mov);
                         flash(`Asiento Siigo descargado para ${row.numero}`);
                       }}
-                      className="rounded-md border border-line bg-bg-elevated px-2 py-1 text-[11px] font-semibold text-ink hover:border-teal hover:text-teal transition cursor-pointer"
+                      className="inline-flex items-center gap-1.5 rounded-md border border-line bg-bg-elevated px-2.5 py-1 text-[11px] font-semibold text-ink hover:border-teal hover:text-teal transition cursor-pointer"
                     >
-                      📘 Siigo
+                      <span className="size-1.5 rounded-full bg-sky-500 shrink-0" />
+                      <span>Siigo</span>
                     </button>
                     <button
                       type="button"
@@ -470,9 +472,10 @@ export function DetailDrawer({
                         exportExtraErpTemplateXlsx("siigo_nube", [row], result.company, result.periodLabel, mov);
                         flash(`Asiento Siigo Nube descargado para ${row.numero}`);
                       }}
-                      className="rounded-md border border-line bg-bg-elevated px-2 py-1 text-[11px] font-semibold text-ink hover:border-teal hover:text-teal transition cursor-pointer"
+                      className="inline-flex items-center gap-1.5 rounded-md border border-line bg-bg-elevated px-2.5 py-1 text-[11px] font-semibold text-ink hover:border-teal hover:text-teal transition cursor-pointer"
                     >
-                      ☁️ Siigo Nube
+                      <span className="size-1.5 rounded-full bg-cyan-500 shrink-0" />
+                      <span>Siigo Nube</span>
                     </button>
                     <button
                       type="button"
@@ -480,9 +483,10 @@ export function DetailDrawer({
                         exportWorldOfficeTemplateXlsx([row], result.company, result.periodLabel, mov);
                         flash(`Asiento World Office descargado para ${row.numero}`);
                       }}
-                      className="rounded-md border border-line bg-bg-elevated px-2 py-1 text-[11px] font-semibold text-ink hover:border-teal hover:text-teal transition cursor-pointer"
+                      className="inline-flex items-center gap-1.5 rounded-md border border-line bg-bg-elevated px-2.5 py-1 text-[11px] font-semibold text-ink hover:border-teal hover:text-teal transition cursor-pointer"
                     >
-                      📗 World Office
+                      <span className="size-1.5 rounded-full bg-emerald-500 shrink-0" />
+                      <span>World Office</span>
                     </button>
                     <button
                       type="button"
@@ -490,9 +494,10 @@ export function DetailDrawer({
                         exportHelisaTemplateXlsx([row], result.company, result.periodLabel, mov);
                         flash(`Asiento Helisa descargado para ${row.numero}`);
                       }}
-                      className="rounded-md border border-line bg-bg-elevated px-2 py-1 text-[11px] font-semibold text-ink hover:border-teal hover:text-teal transition cursor-pointer"
+                      className="inline-flex items-center gap-1.5 rounded-md border border-line bg-bg-elevated px-2.5 py-1 text-[11px] font-semibold text-ink hover:border-teal hover:text-teal transition cursor-pointer"
                     >
-                      📙 Helisa
+                      <span className="size-1.5 rounded-full bg-amber-500 shrink-0" />
+                      <span>Helisa</span>
                     </button>
                     <button
                       type="button"
@@ -500,9 +505,10 @@ export function DetailDrawer({
                         exportExtraErpTemplateXlsx("alegra", [row], result.company, result.periodLabel, mov);
                         flash(`Asiento Alegra descargado para ${row.numero}`);
                       }}
-                      className="rounded-md border border-line bg-bg-elevated px-2 py-1 text-[11px] font-semibold text-ink hover:border-teal hover:text-teal transition cursor-pointer"
+                      className="inline-flex items-center gap-1.5 rounded-md border border-line bg-bg-elevated px-2.5 py-1 text-[11px] font-semibold text-ink hover:border-teal hover:text-teal transition cursor-pointer"
                     >
-                      🟦 Alegra
+                      <span className="size-1.5 rounded-full bg-teal-500 shrink-0" />
+                      <span>Alegra</span>
                     </button>
                     <button
                       type="button"
@@ -510,9 +516,10 @@ export function DetailDrawer({
                         exportExtraErpTemplateXlsx("loggro", [row], result.company, result.periodLabel, mov);
                         flash(`Asiento Loggro descargado para ${row.numero}`);
                       }}
-                      className="rounded-md border border-line bg-bg-elevated px-2 py-1 text-[11px] font-semibold text-ink hover:border-teal hover:text-teal transition cursor-pointer"
+                      className="inline-flex items-center gap-1.5 rounded-md border border-line bg-bg-elevated px-2.5 py-1 text-[11px] font-semibold text-ink hover:border-teal hover:text-teal transition cursor-pointer"
                     >
-                      🟪 Loggro
+                      <span className="size-1.5 rounded-full bg-indigo-500 shrink-0" />
+                      <span>Loggro</span>
                     </button>
                     <button
                       type="button"
@@ -520,9 +527,10 @@ export function DetailDrawer({
                         exportExtraErpTemplateXlsx("siesa", [row], result.company, result.periodLabel, mov);
                         flash(`Asiento Siesa descargado para ${row.numero}`);
                       }}
-                      className="rounded-md border border-line bg-bg-elevated px-2 py-1 text-[11px] font-semibold text-ink hover:border-teal hover:text-teal transition cursor-pointer"
+                      className="inline-flex items-center gap-1.5 rounded-md border border-line bg-bg-elevated px-2.5 py-1 text-[11px] font-semibold text-ink hover:border-teal hover:text-teal transition cursor-pointer"
                     >
-                      🏢 Siesa
+                      <span className="size-1.5 rounded-full bg-slate-500 shrink-0" />
+                      <span>Siesa</span>
                     </button>
                   </div>
                 </div>

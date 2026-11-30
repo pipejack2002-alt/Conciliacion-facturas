@@ -284,7 +284,7 @@ export async function extractXmlTextsFromZipBuffer(
     ptr += 46 + fileNameLen + extraLen + commentLen;
 
     const lower = fileName.toLowerCase();
-    if (!lower.endsWith(".xml") && !lower.endsWith(".zip")) continue;
+    if (!lower.endsWith(".xml") && !lower.endsWith(".zip") && !lower.endsWith(".pdf")) continue;
     if (localHeaderOffset + 30 > bytes.byteLength || view.getUint32(localHeaderOffset, true) !== 0x04034b50) {
       continue;
     }
@@ -313,6 +313,9 @@ export async function extractXmlTextsFromZipBuffer(
     if (!entryBytes) continue;
     if (lower.endsWith(".xml")) {
       xmlTexts.push(decoder.decode(entryBytes));
+    } else if (lower.endsWith(".pdf") && pendingUploadedZipPdfs.length < 300) {
+      const baseName = fileName.split(/[\\/]/).pop() || "Factura_DIAN.pdf";
+      pendingUploadedZipPdfs.push({ fileName: baseName, pdfBytes: entryBytes });
     } else if (lower.endsWith(".zip")) {
       const nested = await extractXmlTextsFromZipBuffer(entryBytes, depth + 1);
       xmlTexts.push(...nested);
@@ -320,6 +323,13 @@ export async function extractXmlTextsFromZipBuffer(
   }
 
   return xmlTexts;
+}
+
+const pendingUploadedZipPdfs: Array<{ fileName: string; pdfBytes: Uint8Array }> = [];
+
+export function consumePendingUploadedDianPdfs(): Array<{ fileName: string; pdfBytes: Uint8Array }> {
+  if (pendingUploadedZipPdfs.length === 0) return [];
+  return pendingUploadedZipPdfs.splice(0, pendingUploadedZipPdfs.length);
 }
 
 /**
