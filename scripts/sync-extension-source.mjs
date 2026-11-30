@@ -10,9 +10,10 @@ const manifestJson = readFileSync(join(extDir, "manifest.json"), "utf8");
 const backgroundJs = readFileSync(join(extDir, "background.js"), "utf8");
 const pageHookJs = readFileSync(join(extDir, "page-hook.js"), "utf8");
 const contentJs = readFileSync(join(extDir, "content.js"), "utf8");
+const appBridgeJs = readFileSync(join(extDir, "app-bridge.js"), "utf8");
 
 const parsedManifest = JSON.parse(manifestJson);
-const version = String(parsedManifest.version || "2.2.0");
+const version = String(parsedManifest.version || "3.0.0");
 
 const output = `// AUTO-GENERATED FROM extension-dian-autofill/ — DO NOT EDIT MANUALLY
 // Ejecuta: node scripts/sync-extension-source.mjs para sincronizar.
@@ -26,6 +27,8 @@ export const EXTENSION_BACKGROUND_JS = ${JSON.stringify(backgroundJs)};
 export const EXTENSION_PAGE_HOOK_JS = ${JSON.stringify(pageHookJs)};
 
 export const EXTENSION_CONTENT_JS = ${JSON.stringify(contentJs)};
+
+export const EXTENSION_APP_BRIDGE_JS = ${JSON.stringify(appBridgeJs)};
 `;
 
 writeFileSync(outPath, output, "utf8");

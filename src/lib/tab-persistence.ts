@@ -6,7 +6,7 @@
  * y en el submodo bancario correspondiente (Homologado vs Universal).
  */
 
-export type ActiveModuleId = "dian" | "dashboard_bi" | "bancos";
+export type ActiveModuleId = "dian" | "facturas_dian" | "dashboard_bi" | "bancos";
 export type ModoBancoId = "homologado" | "universal";
 
 export const STORAGE_ACTIVE_MODULE_KEY = "conciliador_suite_active_module_v1";
@@ -25,7 +25,12 @@ export function resolveActiveModule(
       const search = searchString.startsWith("?") ? searchString.slice(1) : searchString;
       const params = new URLSearchParams(search);
       const modUrl = (params.get("modulo") || params.get("tab") || "").toLowerCase();
-      if (modUrl === "bancos" || modUrl === "dashboard_bi" || modUrl === "dian") {
+      if (
+        modUrl === "bancos" ||
+        modUrl === "dashboard_bi" ||
+        modUrl === "facturas_dian" ||
+        modUrl === "dian"
+      ) {
         return modUrl as ActiveModuleId;
       }
     } catch {
@@ -33,7 +38,12 @@ export function resolveActiveModule(
     }
   }
 
-  if (storedValue === "bancos" || storedValue === "dashboard_bi" || storedValue === "dian") {
+  if (
+    storedValue === "bancos" ||
+    storedValue === "dashboard_bi" ||
+    storedValue === "facturas_dian" ||
+    storedValue === "dian"
+  ) {
     return storedValue as ActiveModuleId;
   }
 

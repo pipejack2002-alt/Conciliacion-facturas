@@ -6,6 +6,7 @@ import {
   EXTENSION_BACKGROUND_JS,
   EXTENSION_PAGE_HOOK_JS,
   EXTENSION_CONTENT_JS,
+  EXTENSION_APP_BRIDGE_JS,
 } from "./dian-extension-source.ts";
 
 export { EXTENSION_VERSION };
@@ -973,6 +974,7 @@ export function buildDianExtensionZipBytes(): Uint8Array {
     { name: "background.js", data: encoder.encode(EXTENSION_BACKGROUND_JS) },
     { name: "page-hook.js", data: encoder.encode(EXTENSION_PAGE_HOOK_JS) },
     { name: "content.js", data: encoder.encode(EXTENSION_CONTENT_JS) },
+    { name: "app-bridge.js", data: encoder.encode(EXTENSION_APP_BRIDGE_JS) },
     { name: "INSTRUCCIONES_INSTALACION.txt", data: encoder.encode(readmeTxt) },
   ];
 
@@ -1073,4 +1075,233 @@ export function downloadDianAutofillExtensionZip(): void {
   a.click();
   document.body.removeChild(a);
   setTimeout(() => URL.revokeObjectURL(url), 5000);
+}
+
+/**
+ * Empaqueta múltiples PDFs ya desbloqueados en un único archivo .ZIP listo para descargar
+ */
+export function buildUnlockedPdfsBundleZip(
+  items: Array<{ unlockedFileName: string; unlockedPdfBytes: Uint8Array }>,
+): Uint8Array {
+  const encoder = new TextEncoder();
+  const usedNames = new Set<string>();
+  const localParts: Uint8Array[] = [];
+  const centralParts: Uint8Array[] = [];
+  let offset = 0;
+
+  for (let i = 0; i < items.length; i++) {
+    const it = items[i];
+    let safeName = (it.unlockedFileName || `Factura_${i + 1}_SIN_CLAVE.pdf`)
+      .replace(/[<>:"/\\|?*]+/g, "-")
+      .trim();
+    if (!safeName.toLowerCase().endsWith(".pdf")) safeName += ".pdf";
+    if (usedNames.has(safeName.toLowerCase())) {
+      safeName = safeName.replace(/\.pdf$/i, `_${i + 1}.pdf`);
+    }
+    usedNames.add(safeName.toLowerCase());
+
+    const nameBytes = encoder.encode(safeName);
+    const data = it.unlockedPdfBytes;
+    const crc = crc32(data);
+    const size = data.byteLength;
+
+    const localHeader = new Uint8Array(30 + nameBytes.byteLength);
+    const lv = new DataView(localHeader.buffer);
+    lv.setUint32(0, 0x04034b50, true);
+    lv.setUint16(4, 20, true);
+    lv.setUint32(14, crc, true);
+    lv.setUint32(18, size, true);
+    lv.setUint32(22, size, true);
+    lv.setUint16(26, nameBytes.byteLength, true);
+    localHeader.set(nameBytes, 30);
+
+    const centralHeader = new Uint8Array(46 + nameBytes.byteLength);
+    const cv = new DataView(centralHeader.buffer);
+    cv.setUint32(0, 0x02014b50, true);
+    cv.setUint16(4, 20, true);
+    cv.setUint16(6, 20, true);
+    cv.setUint32(16, crc, true);
+    cv.setUint32(20, size, true);
+    cv.setUint32(24, size, true);
+    cv.setUint16(28, nameBytes.byteLength, true);
+    cv.setUint32(42, offset, true);
+    centralHeader.set(nameBytes, 46);
+
+    localParts.push(localHeader, data);
+    centralParts.push(centralHeader);
+    offset += localHeader.byteLength + size;
+  }
+
+  const cdStart = offset;
+  let cdSize = 0;
+  for (const c of centralParts) cdSize += c.byteLength;
+
+  const eocd = new Uint8Array(22);
+  const ev = new DataView(eocd.buffer);
+  ev.setUint32(0, 0x06054b50, true);
+  ev.setUint16(8, items.length, true);
+  ev.setUint16(10, items.length, true);
+  ev.setUint32(12, cdSize, true);
+  ev.setUint32(16, cdStart, true);
+
+  const out = new Uint8Array(offset + cdSize + 22);
+  let pos = 0;
+  for (const p of localParts) {
+    out.set(p, pos);
+    pos += p.byteLength;
+  }
+  for (const p of centralParts) {
+    out.set(p, pos);
+    pos += p.byteLength;
+  }
+  out.set(eocd, pos);
+  return out;
+}
+
+export function downloadUnlockedPdfsBundleZip(
+  items: Array<{ unlockedFileName: string; unlockedPdfBytes: Uint8Array }>,
+  zipFileName = "Facturas_DIAN_Sin_Clave.zip",
+): void {
+  if (typeof window === "undefined" || items.length === 0) return;
+  const zipBytes = buildUnlockedPdfsBundleZip(items);
+  const blob = new Blob([zipBytes.buffer as ArrayBuffer], { type: "application/zip" });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = zipFileName.toLowerCase().endsWith(".zip") ? zipFileName : `${zipFileName}.zip`;
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+  setTimeout(() => URL.revokeObjectURL(url), 6000);
+}
+
+export function base64ToUint8(base64: string): Uint8Array {
+  const bin = atob(base64);
+  const out = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+  return out;
+}
+
+/**
+ * Solicita al Puente Directo v3.0.0 la descarga + desencriptación instantánea de una factura por CUFE
+ * usando la sesión activa de Token DIAN en el navegador del usuario (sin abrir pestañas).
+ */
+export function requestDirectDianPdfViaBridge(opts: {
+  cufe: string;
+  nitReceptor?: string;
+  nitEmisor?: string;
+  docNumero?: string;
+  filename?: string;
+  timeoutMs?: number;
+}): Promise<{
+  ok: boolean;
+  pdfBytes?: Uint8Array;
+  filename?: string;
+  unlocked?: boolean;
+  wasEncrypted?: boolean;
+  passwordUsed?: string;
+  needsInteractiveSession?: boolean;
+  error?: string;
+}> {
+  if (typeof window === "undefined") {
+    return Promise.resolve({ ok: false, needsInteractiveSession: true });
+  }
+
+  return new Promise((resolve) => {
+    const requestId = `req_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+    const timeoutMs = opts.timeoutMs ?? 6500;
+    let settled = false;
+
+    const timer = window.setTimeout(() => {
+      if (settled) return;
+      settled = true;
+      window.removeEventListener("message", onMessage);
+      resolve({ ok: false, needsInteractiveSession: true, error: "Tiempo de espera agotado" });
+    }, timeoutMs);
+
+    function onMessage(ev: MessageEvent) {
+      if (
+        ev.source !== window ||
+        !ev.data ||
+        ev.data.source !== "tributoapp-ext-bridge" ||
+        ev.data.type !== "DIRECT_FETCH_DIAN_CUFE_RESULT" ||
+        ev.data.requestId !== requestId
+      ) {
+        return;
+      }
+      if (settled) return;
+      settled = true;
+      window.clearTimeout(timer);
+      window.removeEventListener("message", onMessage);
+
+      if (ev.data.ok && ev.data.base64) {
+        try {
+          const bytes = base64ToUint8(ev.data.base64);
+          resolve({
+            ok: true,
+            pdfBytes: bytes,
+            filename: ev.data.filename,
+            unlocked: Boolean(ev.data.unlocked),
+            wasEncrypted: Boolean(ev.data.wasEncrypted),
+            passwordUsed: ev.data.passwordUsed || "",
+          });
+          return;
+        } catch (e: any) {
+          resolve({ ok: false, needsInteractiveSession: true, error: e?.message });
+          return;
+        }
+      }
+
+      resolve({
+        ok: false,
+        needsInteractiveSession: Boolean(ev.data.needsInteractiveSession),
+        error: ev.data.error || "",
+      });
+    }
+
+    window.addEventListener("message", onMessage);
+    window.postMessage(
+      {
+        source: "tributoapp-webapp",
+        type: "DIRECT_FETCH_DIAN_CUFE",
+        requestId,
+        cufe: opts.cufe,
+        nitReceptor: opts.nitReceptor || "",
+        nitEmisor: opts.nitEmisor || "",
+        docNumero: opts.docNumero || "",
+        filename: opts.filename || "",
+      },
+      "*",
+    );
+  });
+}
+
+/**
+ * Abre una ventana lateral compacta de la DIAN con CUFE + NIT sin DV pre-cargados y autounlock=1
+ * para que al consultar/descargar se desbloquee enseguida y regrese automáticamente a la App.
+ */
+export function openDianAssistedAutoUnlockWindow(opts: {
+  cufe: string;
+  nitReceptor?: string;
+  nitEmisor?: string;
+  docNumero?: string;
+}): Window | null {
+  if (typeof window === "undefined") return null;
+  const baseUrl = buildDianSearchDocumentUrl(
+    opts.cufe,
+    opts.nitReceptor,
+    opts.nitEmisor,
+    opts.docNumero,
+  );
+  const sep = baseUrl.includes("?") ? "&" : "?";
+  const targetUrl = `${baseUrl}${sep}autounlock=1`;
+  const width = 660;
+  const height = 780;
+  const left = Math.max(20, (window.screen?.availWidth || 1366) - width - 30);
+  const top = 60;
+  return window.open(
+    targetUrl,
+    "tributoapp_dian_live_portal",
+    `width=${width},height=${height},left=${left},top=${top},resizable=yes,scrollbars=yes`,
+  );
 }

@@ -1072,6 +1072,111 @@ function broadcastToTabs(message) {
   });
 }
 
+function broadcastToAppTabs(message) {
+  if (!chromeApi || !chromeApi.tabs || !chromeApi.tabs.query) return;
+  chromeApi.tabs.query(
+    {
+      url: [
+        "*://conciliacion.tributoapp.me/*",
+        "*://*.tributoapp.me/*",
+        "http://localhost/*",
+        "http://127.0.0.1/*",
+      ],
+    },
+    function (tabs) {
+      if (!tabs || tabs.length === 0) return;
+      for (let i = 0; i < tabs.length; i++) {
+        if (tabs[i].id != null) {
+          chromeApi.tabs.sendMessage(tabs[i].id, message, function () {
+            if (chromeApi.runtime && chromeApi.runtime.lastError) {
+              void chromeApi.runtime.lastError;
+            }
+          });
+        }
+      }
+    },
+  );
+}
+
+function expandNitVariantsBg(raw) {
+  const out = [];
+  if (!raw) return out;
+  const digits = String(raw).replace(/\D+/g, "");
+  if (!digits || digits.length < 5) return out;
+  if (digits.length === 10 && (digits.startsWith("8") || digits.startsWith("9"))) {
+    out.push(digits.slice(0, 9));
+  }
+  out.push(digits);
+  return out;
+}
+
+async function handleDirectFetchDianCufe(msg) {
+  const cufe = String(msg.cufe || "").trim();
+  if (!cufe || cufe.length < 20) {
+    return { ok: false, needsInteractiveSession: false, error: "CUFE inválido" };
+  }
+
+  const passwords = [];
+  const addPwd = function (val) {
+    const vars = expandNitVariantsBg(val);
+    for (let i = 0; i < vars.length; i++) {
+      if (passwords.indexOf(vars[i]) === -1) passwords.push(vars[i]);
+    }
+  };
+  addPwd(msg.nitReceptor);
+  addPwd(msg.nitEmisor);
+
+  const targetName = sanitizePdfFilename(
+    msg.filename || (msg.docNumero ? msg.docNumero + "_SIN_CLAVE.pdf" : "Factura_DIAN_SIN_CLAVE.pdf"),
+  );
+
+  currentInvoiceMetadata = {
+    filename: targetName,
+    passwords: passwords,
+    cufe: cufe,
+    updatedAt: Date.now(),
+  };
+
+  const enc = encodeURIComponent(cufe);
+  const candidateUrls = [
+    "https://catalogo-vpfe.dian.gov.co/Document/DownloadPDF?trackId=" + enc,
+    "https://catalogo-vpfe.dian.gov.co/Document/GetGraphicRepresentation?trackId=" + enc,
+    "https://catalogo-vpfe.dian.gov.co/Document/DownloadZipFilesEquivalente?trackId=" + enc,
+    "https://catalogo-vpfe.dian.gov.co/Document/DownloadZipFiles?trackId=" + enc,
+    "https://catalogo-vpfe.dian.gov.co/Document/DownloadDocument?trackId=" + enc,
+  ];
+
+  for (let i = 0; i < candidateUrls.length; i++) {
+    try {
+      const res = await fetch(candidateUrls[i], { method: "GET", credentials: "include" });
+      if (!res.ok) continue;
+      const buf = await res.arrayBuffer();
+      const u8 = new Uint8Array(buf);
+      if (hasPdfOrZipSignature(u8)) {
+        const pdfBytes = await extractPdfIfZip(u8);
+        const decrypted = await decryptPdfNativeBytes(pdfBytes, passwords);
+        return {
+          ok: true,
+          base64: uint8ToBase64(decrypted.pdfBytes),
+          filename: targetName,
+          unlocked: Boolean(decrypted.unlocked),
+          wasEncrypted: Boolean(decrypted.wasEncrypted),
+          passwordUsed: decrypted.passwordUsed || "",
+          needsInteractiveSession: false,
+        };
+      }
+    } catch {
+      // continuar probando siguiente endpoint
+    }
+  }
+
+  return {
+    ok: false,
+    needsInteractiveSession: true,
+    error: "Sesión Token DIAN no activa en este navegador; requiere consulta asistida.",
+  };
+}
+
 // ============================================================================
 // INTERCEPTOR Y DESBLOQUEADOR EN VUELO (DOWNLOADS API)
 // ============================================================================
@@ -1114,6 +1219,15 @@ async function unlockAndSaveDianFile(rawBytes, sourceUrl) {
     wasEncrypted: result.wasEncrypted,
     url: sourceUrl,
     alreadySavedToDisk: true,
+  });
+
+  broadcastToAppTabs({
+    type: "DELIVER_UNLOCKED_PDF_TO_APP",
+    base64: base64,
+    filename: targetName,
+    cufe: cufe,
+    password: result.passwordUsed,
+    wasEncrypted: result.wasEncrypted,
   });
 }
 
@@ -1202,6 +1316,34 @@ if (chromeApi && chromeApi.runtime && chromeApi.runtime.onMessage) {
     if (msg.type === "MARK_INVOICE_ALREADY_DOWNLOADED") {
       const key = (msg.cufe || msg.filename || "").toLowerCase();
       if (key) alreadyDownloadedInvoices.add(key);
+      sendResponse({ ok: true });
+      return false;
+    }
+
+    if (msg.type === "DIRECT_FETCH_DIAN_CUFE") {
+      handleDirectFetchDianCufe(msg)
+        .then(function (result) {
+          sendResponse(result);
+        })
+        .catch(function (err) {
+          sendResponse({
+            ok: false,
+            needsInteractiveSession: true,
+            error: String((err && err.message) || err),
+          });
+        });
+      return true;
+    }
+
+    if (msg.type === "NOTIFY_APP_UNLOCKED_PDF" && msg.base64) {
+      broadcastToAppTabs({
+        type: "DELIVER_UNLOCKED_PDF_TO_APP",
+        base64: msg.base64,
+        filename: msg.filename || currentInvoiceMetadata.filename || "Factura_SIN_CLAVE.pdf",
+        cufe: msg.cufe || currentInvoiceMetadata.cufe || "",
+        password: msg.password || "",
+        wasEncrypted: Boolean(msg.wasEncrypted),
+      });
       sendResponse({ ok: true });
       return false;
     }

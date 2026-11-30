@@ -14,6 +14,8 @@ import {
   buildDianSearchDocumentUrl,
   buildDianAutofillBookmarklet,
   buildDianExtensionZipBytes,
+  buildUnlockedPdfsBundleZip,
+  extractPdfsFromZipBuffer,
   formatInvoicePrefixAndNumber,
   inferInvoiceDocFileName,
   groupTextItemsIntoLines,
@@ -142,6 +144,20 @@ describe("DIAN CUFE & PDF Unlocker Utilities", () => {
     assert.ok(zipStr.includes(`v${EXTENSION_VERSION}`));
     assert.ok(zipStr.includes("SET_CURRENT_INVOICE_FILENAME"));
     assert.ok(zipStr.includes("page-hook.js"));
+    assert.ok(zipStr.includes("app-bridge.js"));
+  });
+
+  it("empaqueta múltiples facturas desbloqueadas en un único archivo .ZIP válido", async () => {
+    const sample1 = new TextEncoder().encode("%PDF-1.4\nFactura 1 sin clave");
+    const sample2 = new TextEncoder().encode("%PDF-1.4\nFactura 2 sin clave");
+    const zipBytes = buildUnlockedPdfsBundleZip([
+      { unlockedFileName: "FE-101_SIN_CLAVE.pdf", unlockedPdfBytes: sample1 },
+      { unlockedFileName: "FE-102_SIN_CLAVE.pdf", unlockedPdfBytes: sample2 },
+    ]);
+    const extracted = await extractPdfsFromZipBuffer(zipBytes.buffer as ArrayBuffer);
+    assert.strictEqual(extracted.length, 2);
+    assert.strictEqual(extracted[0].fileName, "FE-101_SIN_CLAVE.pdf");
+    assert.strictEqual(extracted[1].fileName, "FE-102_SIN_CLAVE.pdf");
   });
 
   it("genera un PDF 1.4 sin contraseña y con capa de texto digital 100% seleccionable y copiable", async () => {

@@ -1592,9 +1592,18 @@
     }
   }
 
+  function uint8ToBase64Content(u8) {
+    let binary = "";
+    const chunkSize = 0x8000;
+    for (let i = 0; i < u8.length; i += chunkSize) {
+      binary += String.fromCharCode.apply(null, u8.subarray(i, i + chunkSize));
+    }
+    return btoa(binary);
+  }
+
   async function unlockAndFinishWithRawBytes(rawPdfOrZipBytes, extraPasswords, forceTriggerDownload) {
     const meta = extractPageInvoiceMetadata();
-    cachedUnlockedFileName = meta.unlockedFileName;
+    cachedUnlockedFileName = meta.unlockedFileName.replace(/\.pdf$/i, "") + "_SIN_CLAVE.pdf";
     const allPasswords = (extraPasswords || []).concat(meta.passwords);
     const linkEl = findDownloadPdfLink();
 
@@ -1606,6 +1615,18 @@
       cachedUnlockedBytes = result.pdfBytes;
       if (forceTriggerDownload !== false) {
         triggerBrowserDownload(cachedUnlockedBytes, cachedUnlockedFileName, meta.cufe, false);
+      }
+      if (chromeApi && chromeApi.runtime && chromeApi.runtime.sendMessage) {
+        try {
+          chromeApi.runtime.sendMessage({
+            type: "NOTIFY_APP_UNLOCKED_PDF",
+            base64: uint8ToBase64Content(cachedUnlockedBytes),
+            filename: cachedUnlockedFileName,
+            cufe: meta.cufe || "",
+            password: result.passwordUsed || "",
+            wasEncrypted: Boolean(result.wasEncrypted),
+          });
+        } catch {}
       }
       const msg = result.wasEncrypted
         ? "✅ ¡Listo! " +
@@ -1718,22 +1739,62 @@
     }
   }
 
+  let documentHookBound = false;
+
   function setupDocumentPageAutoUnlocker() {
     const linkEl = findDownloadPdfLink();
     if (!linkEl) return;
 
     const meta = extractPageInvoiceMetadata();
-    cachedUnlockedFileName = meta.unlockedFileName;
-    syncBackgroundInvoiceFilename(meta.unlockedFileName, meta.passwords, meta.cufe);
+    cachedUnlockedFileName = meta.unlockedFileName.replace(/\.pdf$/i, "") + "_SIN_CLAVE.pdf";
+    syncBackgroundInvoiceMetadata({
+      cufe: meta.cufe,
+      passwords: meta.passwords,
+      docLabel: meta.docLabel,
+      unlockedFileName: cachedUnlockedFileName,
+    });
 
-    // No interceptar ni bloquear el clic nativo del enlace de la DIAN.
-    // El usuario puede descargarlo normalmente y elegir su carpeta.
-    // El vigilante del Conciliador o el botón del banner se encargarán de quitarle la contraseña y eliminar el archivo con clave.
+    if (!documentHookBound) {
+      documentHookBound = true;
+      linkEl.addEventListener(
+        "click",
+        function (ev) {
+          if (cachedUnlockedBytes) {
+            ev.preventDefault();
+            ev.stopPropagation();
+            triggerBrowserDownload(cachedUnlockedBytes, cachedUnlockedFileName, meta.cufe, true);
+            return;
+          }
+          if (!nativeClickTriggered) {
+            ev.preventDefault();
+            ev.stopPropagation();
+            processDownloadAndUnlock(null, [], true);
+          }
+        },
+        true,
+      );
+
+      // Si vino desde el módulo directo de TributoApp (?autounlock=1), ejecutar descarga + desbloqueo enseguida
+      let shouldAutoStart = false;
+      try {
+        if (sessionStorage.getItem("tributoapp_autounlock_next") === "1") {
+          sessionStorage.removeItem("tributoapp_autounlock_next");
+          shouldAutoStart = true;
+        }
+      } catch {}
+      if (shouldAutoStart) {
+        setTimeout(function () {
+          processDownloadAndUnlock(null, [], true);
+        }, 250);
+        return;
+      }
+    }
+
     updateBannerState(
       "idle",
-      "💡 Descarga tu factura normalmente con el botón oficial de abajo. Si tienes conectada tu carpeta en el Conciliador, se guardará como " +
-        cachedUnlockedFileName.replace(/\.pdf$/i, "") +
-        "_SIN_CLAVE.pdf y se eliminará el archivo con clave.",
+      "⚡ Haz clic en Descargar PDF abajo: se descargará YA SIN CLAVE (" +
+        cachedUnlockedFileName +
+        ") y se enviará directo a tu Conciliador TributoApp.",
       {}
     );
   }
@@ -1798,6 +1859,12 @@
     }
 
     const data = parseParams();
+    try {
+      const sp = new URLSearchParams(window.location.search || "");
+      if (sp.get("autounlock") === "1") {
+        sessionStorage.setItem("tributoapp_autounlock_next", "1");
+      }
+    } catch {}
     const cufeInput = findCufeInput();
     const nitInput = findNitInput();
 

@@ -14,6 +14,7 @@ import {
   Trash2,
   FileCheck,
   Lock,
+  Unlock,
   SlidersHorizontal,
 } from "lucide-react";
 import type * as XLSX from "xlsx";
@@ -40,7 +41,7 @@ import { GuiaConciliacionModal } from "./guia-conciliacion-modal";
 import { ColumnMapperModal } from "./column-mapper-modal";
 import { cn } from "@/lib/cn";
 
-export function UploadPanel() {
+export function UploadPanel({ onOpenFacturasDian }: { onOpenFacturasDian?: () => void }) {
   const setFiles = useConciliacion((s) => s.setFiles);
   const loadHistorySession = useConciliacion((s) => s.loadHistorySession);
   const setError = useConciliacion((s) => s.setError);
@@ -233,7 +234,7 @@ export function UploadPanel() {
   const isReadyToReconcile = Boolean(dianFile && movFile && !busy);
 
   return (
-    <div className="mx-auto max-w-4xl px-3 sm:px-4 pb-8 pt-1 sm:pt-2 relative overflow-x-clip">
+    <div className="mx-auto max-w-5xl px-3 sm:px-6 pb-8 pt-1 sm:pt-2 relative overflow-x-clip">
       {/* Glow de Fondo */}
       <div className="pointer-events-none absolute -top-16 left-1/2 -translate-x-1/2 w-full max-w-[600px] h-[220px] bg-linear-to-b from-teal-500/10 via-emerald-500/5 to-transparent blur-3xl -z-10" />
 
@@ -287,6 +288,18 @@ export function UploadPanel() {
             <Sparkles className="size-3.5" />
             <span>Probar con Caso Demo DIAN + Libros</span>
           </button>
+
+          {onOpenFacturasDian && (
+            <button
+              type="button"
+              onClick={onOpenFacturasDian}
+              className="inline-flex items-center gap-1.5 text-xs font-bold text-teal-deep dark:text-teal bg-teal-soft/50 hover:bg-teal hover:text-white px-3.5 py-1.5 rounded-xl border border-teal/40 shadow-2xs hover:shadow-sm transition cursor-pointer"
+              title="Subir solo el reporte DIAN para descargar facturas en PDF y quitarles la contraseña enseguida"
+            >
+              <Unlock className="size-3.5" />
+              <span>Descargar PDFs DIAN Sin Clave</span>
+            </button>
+          )}
         </div>
       </div>
 
@@ -384,7 +397,7 @@ export function UploadPanel() {
           step="1"
           label="Reporte Oficial DIAN"
           hint="Excel/CSV de Facturación DIAN o paquete .ZIP / .XML UBL 2.1"
-          badgeText="Documentos (.xlsx, .csv, .zip, .xml)"
+          badgeText="XLSX · CSV · XML · ZIP"
           file={dianFile}
           sheets={dianSheets}
           selectedSheet={selectedDianSheet}
@@ -411,7 +424,7 @@ export function UploadPanel() {
           step="2"
           label="Movimiento Contable ERP"
           hint="Siigo, World Office, Helisa, Siesa, Alegra, Loggro, Contai, Novasoft, Odoo, SAP o CSV"
-          badgeText="Libro Auxiliar (.xlsx, .xls, .csv)"
+          badgeText="XLSX · XLS · CSV"
           file={movFile}
           sheets={movSheets}
           selectedSheet={selectedMovSheet}
@@ -554,22 +567,22 @@ export function UploadPanel() {
       </div>
 
       {/* Barra de Compatibilidad y Seguridad Responsiva */}
-      <div className="mt-6 sm:mt-7 border-t border-line pt-4 sm:pt-5 flex flex-col md:flex-row md:items-center justify-between gap-3 text-xs">
-        <div className="flex items-center gap-2 text-ink-muted">
+      <div className="mt-6 sm:mt-7 rounded-2xl border border-line bg-bg-surface/60 px-4 py-3.5 flex flex-col gap-3 text-xs shadow-2xs">
+        <div className="flex items-center gap-2.5 text-ink-muted">
           <div className="size-6 rounded-lg bg-teal-soft text-teal flex items-center justify-center shrink-0 border border-teal/20">
             <Lock className="size-3.5" />
           </div>
-          <p className="text-[11.5px] leading-snug">
-            <strong className="text-ink font-bold">Privacidad 100% Client-Side:</strong> Tus datos contables se procesan en tu memoria local, nunca viajan a servidores externos.
+          <p className="text-xs leading-relaxed">
+            <strong className="text-ink font-bold">Privacidad 100% Client-Side:</strong> Tus datos contables se procesan en tu memoria local y nunca viajan a servidores externos.
           </p>
         </div>
 
-        <div className="flex flex-wrap items-center gap-1.5 text-[11px] shrink-0">
-          <span className="font-semibold text-ink-subtle mr-0.5">Compatible con:</span>
-          {["Siigo", "World Office", "Helisa", "Siesa / CGUno", "Alegra", "Loggro", "Contai", "Novasoft", "ContaPyme", "Odoo", "XML / ZIP"].map((erp) => (
+        <div className="flex flex-wrap items-center gap-1.5 border-t border-line/60 pt-2.5 text-[11px]">
+          <span className="font-semibold text-ink-subtle mr-1">Compatible con:</span>
+          {["Siigo Pyme / Nube", "World Office", "Helisa", "Siesa / CGUno", "Alegra", "Loggro", "Contai", "Novasoft", "ContaPyme", "Odoo", "SAP", "XML / ZIP DIAN"].map((erp) => (
             <span
               key={erp}
-              className="rounded-md border border-line bg-bg-surface px-2 py-0.5 font-bold text-ink-muted hover:text-teal hover:border-teal/40 transition-colors shadow-2xs"
+              className="rounded-md border border-line bg-bg-elevated px-2 py-0.5 font-semibold text-ink-muted hover:text-teal hover:border-teal/40 transition-colors shadow-2xs"
             >
               {erp}
             </span>
@@ -669,11 +682,11 @@ function InteractiveDropCard({
       {/* Contenido Principal */}
       <div className="flex w-full flex-col items-start text-left">
         {/* Cabecera de la Tarjeta */}
-        <div className="flex w-full items-center justify-between mb-2 sm:mb-2.5">
-          <div className="flex items-center gap-2">
+        <div className="flex w-full items-center justify-between gap-2 mb-2.5 sm:mb-3">
+          <div className="flex items-center gap-2.5 min-w-0">
             <span
               className={cn(
-                "flex size-6 sm:size-7 items-center justify-center rounded-lg text-xs font-black shadow-2xs",
+                "flex size-6 sm:size-7 shrink-0 items-center justify-center rounded-lg text-xs font-black shadow-2xs",
                 file
                   ? "bg-teal text-white"
                   : "bg-teal-deep text-white"
@@ -681,14 +694,14 @@ function InteractiveDropCard({
             >
               {file ? <CheckCircle2 className="size-3.5 sm:size-4" /> : step}
             </span>
-            <span className="font-black text-ink text-sm sm:text-base tracking-tight">
+            <span className="font-display font-extrabold text-ink text-sm sm:text-base tracking-tight whitespace-nowrap truncate">
               {label}
             </span>
           </div>
 
           <span
             className={cn(
-              "rounded-md px-2 py-0.5 text-[10px] font-black uppercase tracking-wider border shadow-2xs",
+              "shrink-0 whitespace-nowrap rounded-md px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider border shadow-2xs",
               file
                 ? "bg-teal-soft text-teal-deep dark:text-teal border-teal/30"
                 : "bg-bg-subtle text-ink-muted border-line"

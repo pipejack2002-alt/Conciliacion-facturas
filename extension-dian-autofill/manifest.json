@@ -1,9 +1,9 @@
 {
   "manifest_version": 3,
-  "name": "Asistente DIAN Autollenado + Desbloqueo PDF — Conciliador TributoApp",
-  "version": "2.4.0",
-  "description": "Rellena CUFE y NIT sin DV en la DIAN y permite descargar facturas directamente o auto-desbloquearlas con el vigilante de descargas.",
-  "permissions": ["downloads", "storage", "cookies"],
+  "name": "Puente Directo DIAN + Desbloqueo PDF Sin Clave — TributoApp",
+  "version": "3.0.0",
+  "description": "Descarga facturas del reporte DIAN directamente desde Conciliador TributoApp y elimina la contraseña automáticamente conservando el texto seleccionable.",
+  "permissions": ["downloads", "storage", "cookies", "tabs"],
   "host_permissions": [
     "https://catalogo-vpfe.dian.gov.co/*",
     "https://*.dian.gov.co/*",
@@ -28,6 +28,16 @@
         "https://*.dian.gov.co/*"
       ],
       "js": ["content.js"],
+      "run_at": "document_idle"
+    },
+    {
+      "matches": [
+        "https://conciliacion.tributoapp.me/*",
+        "https://*.tributoapp.me/*",
+        "http://localhost/*",
+        "http://127.0.0.1/*"
+      ],
+      "js": ["app-bridge.js"],
       "run_at": "document_idle"
     }
   ]
