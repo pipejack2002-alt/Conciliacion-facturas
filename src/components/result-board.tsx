@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, useRef, lazy, Suspense } from "react";
+import { useEffect, useMemo, useState, useRef, useCallback, lazy, Suspense } from "react";
 import {
   AlertTriangle,
   Building2,
@@ -7,6 +7,10 @@ import {
   Download,
   FileCheck,
   FileSpreadsheet,
+  FolderOpen,
+  FolderSync,
+  KeyRound,
+  PackageCheck,
   Printer,
   Search,
   Users,
@@ -31,6 +35,18 @@ import { exportWorldOfficeTemplateXlsx } from "@/lib/export-worldoffice";
 import { exportHelisaTemplateXlsx } from "@/lib/export-helisa";
 import { exportExtraErpTemplateXlsx, type ExtraErpFormat } from "@/lib/export-multi-erp";
 import { getTaxInsight } from "@/lib/tax-insights";
+import { downloadDianInvoiceServerFn } from "@/lib/dian-token-server";
+import {
+  getNitSinDv,
+  buildCandidatePasswordsForDianPdf,
+  unlockDianPdfBuffer,
+  extractPdfsFromZipBuffer,
+  downloadUnlockedPdf,
+  downloadUnlockedPdfsBundleZip,
+  openDianAssistedAutoUnlockWindow,
+  base64ToUint8,
+  type UnlockedDianPdfResult,
+} from "@/lib/dian-pdf-unlocker";
 
 const HistoryModal = lazy(() =>
   import("./history-modal").then((m) => ({ default: m.HistoryModal })),
@@ -129,6 +145,300 @@ export function ResultBoard() {
   const [materialidad, setMaterialidad] = useState<MaterialidadFilter>("todos");
   const [showShortcutsHelp, setShowShortcutsHelp] = useState(false);
   const searchInputRef = useRef<HTMLInputElement>(null);
+
+  // Descarga directa y auto-desbloqueo de PDFs DIAN integrado en el tablero
+  const [dianTokenUrl, setDianTokenUrl] = useState<string>(() => {
+    if (typeof window === "undefined") return "";
+    try {
+      return sessionStorage.getItem("conciliador_dian_auth_token_url_v1") || "";
+    } catch {
+      return "";
+    }
+  });
+  const [showTokenBar, setShowTokenBar] = useState(false);
+  const [watchDirHandle, setWatchDirHandle] = useState<any | null>(null);
+  const [watchDirName, setWatchDirName] = useState<string>("");
+  const [downloadingIds, setDownloadingIds] = useState<Set<string>>(new Set());
+  const [unlockedByCufe, setUnlockedByCufe] = useState<Record<string, UnlockedDianPdfResult>>({});
+  const processedWatchFilesRef = useRef<Set<string>>(new Set());
+  const lastRequestedRowRef = useRef<ConciliacionRow | null>(null);
+
+  const unlockedList = useMemo(() => Object.values(unlockedByCufe), [unlockedByCufe]);
+  const unlockedCufeSet = useMemo(() => new Set(Object.keys(unlockedByCufe)), [unlockedByCufe]);
+
+  const allSessionPasswords = useMemo(() => {
+    if (!result) return [];
+    return buildCandidatePasswordsForDianPdf({
+      companyNit: result.company.nit,
+      companyNombre: result.company.nombre,
+      allRows: result.rows,
+    });
+  }, [result]);
+
+  const saveUnlockedItemToBoard = useCallback(
+    async (item: UnlockedDianPdfResult, explicitCufe?: string, triggerBrowserSave = true) => {
+      let cufeKey = (explicitCufe || "").trim().toLowerCase();
+      if (!cufeKey && result && item.extractedText) {
+        const lowerTxt = item.extractedText.toLowerCase();
+        const foundByCufe = result.rows.find((r) => r.cufe && lowerTxt.includes(r.cufe.toLowerCase()));
+        if (foundByCufe) {
+          cufeKey = foundByCufe.cufe.toLowerCase();
+        }
+      }
+      if (!cufeKey && lastRequestedRowRef.current?.cufe) {
+        cufeKey = lastRequestedRowRef.current.cufe.toLowerCase();
+      }
+      if (!cufeKey) {
+        cufeKey = item.unlockedFileName.toLowerCase();
+      }
+
+      setUnlockedByCufe((prev) => ({ ...prev, [cufeKey]: item }));
+
+      if (watchDirHandle) {
+        try {
+          processedWatchFilesRef.current.add(item.unlockedFileName.toLowerCase());
+          const outHandle = await watchDirHandle.getFileHandle(item.unlockedFileName, { create: true });
+          const writable = await outHandle.createWritable();
+          await writable.write(item.unlockedPdfBytes);
+          await writable.close();
+          return;
+        } catch {
+          // fallback a descarga del navegador
+        }
+      }
+
+      if (triggerBrowserSave) {
+        downloadUnlockedPdf(item, item.unlockedFileName);
+      }
+    },
+    [result, watchDirHandle],
+  );
+
+  // Vigilante continuo de carpeta Descargas en segundo plano (sin necesidad de abrir ningún modal)
+  useEffect(() => {
+    if (!watchDirHandle || !result) return;
+    let cancelled = false;
+
+    const scanFolder = async () => {
+      if (cancelled || !watchDirHandle) return;
+      try {
+        for await (const [entryName, entryHandle] of (watchDirHandle as any).entries()) {
+          if (cancelled) break;
+          if (entryHandle.kind !== "file") continue;
+          const lower = String(entryName).toLowerCase();
+          if (lower.endsWith("_sin_clave.pdf") || processedWatchFilesRef.current.has(lower)) continue;
+          if (!lower.endsWith(".pdf") && !lower.endsWith(".zip")) continue;
+
+          const file: File = await entryHandle.getFile();
+          const fileKey = `${file.name}__${file.size}__${file.lastModified}`;
+          if (processedWatchFilesRef.current.has(fileKey)) continue;
+          processedWatchFilesRef.current.add(fileKey);
+
+          // Procesar archivos descargados en las últimas 2 horas
+          if (Date.now() - file.lastModified > 2 * 60 * 60 * 1000) continue;
+
+          const buf = await file.arrayBuffer();
+          const preferred = lastRequestedRowRef.current;
+          const unlockedItemsBatch: UnlockedDianPdfResult[] = [];
+
+          if (lower.endsWith(".zip")) {
+            const extracted = await extractPdfsFromZipBuffer(buf);
+            for (const entry of extracted) {
+              const u = await unlockDianPdfBuffer(entry.pdfBytes, entry.fileName, allSessionPasswords, {
+                preferredDocNumero: preferred?.numero,
+                allRows: result.rows,
+                includeSinClaveSuffix: true,
+              });
+              unlockedItemsBatch.push(u);
+            }
+          } else {
+            const u = await unlockDianPdfBuffer(buf, file.name, allSessionPasswords, {
+              preferredDocNumero: preferred?.numero,
+              allRows: result.rows,
+              includeSinClaveSuffix: true,
+            });
+            unlockedItemsBatch.push(u);
+          }
+
+          for (const it of unlockedItemsBatch) {
+            await saveUnlockedItemToBoard(it, preferred?.cufe, false);
+            if (
+              typeof watchDirHandle.removeEntry === "function" &&
+              file.name.toLowerCase() !== it.unlockedFileName.toLowerCase()
+            ) {
+              await watchDirHandle.removeEntry(file.name).catch(() => {});
+            }
+          }
+
+          if (unlockedItemsBatch.length > 0) {
+            flash(
+              `🔓 PDF desbloqueado automáticamente: "${unlockedItemsBatch[0].unlockedFileName}" guardado en "${watchDirName}" (archivo con clave eliminado).`,
+            );
+          }
+        }
+      } catch {
+        // continuar vigilancia
+      }
+    };
+
+    const iv = window.setInterval(scanFolder, 1000);
+    void scanFolder();
+    return () => {
+      cancelled = true;
+      window.clearInterval(iv);
+    };
+  }, [watchDirHandle, watchDirName, result, allSessionPasswords, saveUnlockedItemToBoard, flash]);
+
+  const handleConnectWatchFolder = useCallback(async () => {
+    const win = window as any;
+    if (typeof win.showDirectoryPicker !== "function") {
+      flash("Usa Chrome o Edge para conectar tu carpeta Descargas, o haz clic en 'Token DIAN' arriba.");
+      return;
+    }
+    try {
+      const handle = await win.showDirectoryPicker({ mode: "readwrite" });
+      processedWatchFilesRef.current.clear();
+      setWatchDirHandle(handle);
+      setWatchDirName(handle.name || "Descargas");
+      flash(
+        `📂 Carpeta "${handle.name}" conectada: cualquier factura con clave que guardes allí quedará _SIN_CLAVE.pdf automáticamente y se borrará la bloqueada.`,
+      );
+    } catch {
+      // cancelado
+    }
+  }, [flash]);
+
+  const handleDirectDownloadPdf = useCallback(
+    async (row: ConciliacionRow, silentBatch = false): Promise<boolean> => {
+      if (!result || !row.cufe) return false;
+      const cufeKey = row.cufe.toLowerCase();
+
+      // Si ya fue desbloqueada en esta sesión, descargar al instante en 1 clic
+      if (unlockedByCufe[cufeKey]) {
+        downloadUnlockedPdf(unlockedByCufe[cufeKey]);
+        if (!silentBatch) {
+          flash(`⬇️ Descargando ${unlockedByCufe[cufeKey].unlockedFileName} (sin contraseña)`);
+        }
+        return true;
+      }
+
+      const nitRec = getNitSinDv(result.company.nit);
+      const nitEmi = getNitSinDv(row.nitContraparte);
+      const cleanSupplier = (row.nombreContraparte || "")
+        .replace(/[^A-Za-z0-9]+/g, "_")
+        .replace(/^_+|_+$/g, "")
+        .slice(0, 20);
+      const fileName = `${row.numero || "Factura"}${cleanSupplier ? `_${cleanSupplier}` : ""}_SIN_CLAVE.pdf`;
+
+      const rowPasswords = buildCandidatePasswordsForDianPdf({
+        companyNit: result.company.nit,
+        rowNit: row.nitContraparte,
+        allRows: result.rows,
+      }).map((c) => c.password);
+
+      lastRequestedRowRef.current = row;
+      setDownloadingIds((prev) => new Set(prev).add(row.id));
+
+      try {
+        // 1. Intentar descarga directa en servidor (con sesión Token Acceso DIAN si fue conectada)
+        const serverRes = await downloadDianInvoiceServerFn({
+          data: {
+            cufe: row.cufe,
+            dianAuthTokenUrl: dianTokenUrl.trim() || undefined,
+            passwords: rowPasswords,
+            filename: fileName,
+          },
+        });
+
+        if (serverRes.ok && serverRes.base64Pdf) {
+          const pdfBytes = base64ToUint8(serverRes.base64Pdf);
+          const unlockedObj: UnlockedDianPdfResult = {
+            fileName,
+            unlockedFileName: fileName,
+            unlockedPdfBytes: pdfBytes,
+            wasEncrypted: Boolean(serverRes.wasEncrypted),
+            matchedPassword: serverRes.passwordUsed || null,
+            matchedSourceLabel: "Token Oficial DIAN",
+            pageCount: 1,
+            previewDataUrls: [],
+            extractedText: row.cufe,
+            extractedLines: [],
+          };
+          await saveUnlockedItemToBoard(unlockedObj, row.cufe, !silentBatch);
+          if (!silentBatch) {
+            flash(`🔓 ¡Factura ${fileName} descargada directamente y SIN contraseña!`);
+          }
+          return true;
+        }
+
+        // 2. Si el portal DIAN exige verificación visible Cloudflare Turnstile o aún no se pegó Token DIAN:
+        if (!silentBatch) {
+          try {
+            await navigator.clipboard.writeText(nitRec || nitEmi || row.cufe);
+          } catch {}
+          openDianAssistedAutoUnlockWindow({
+            cufe: row.cufe,
+            nitReceptor: nitRec,
+            nitEmisor: nitEmi,
+            docNumero: row.numero,
+          });
+          flash(
+            watchDirHandle
+              ? `⚡ CUFE listo y NIT (${nitRec || nitEmi}) copiado: al guardarla en "${watchDirName}", se quitará la clave y se borrará el bloqueado enseguida.`
+              : `⚡ Ventana DIAN abierta (CUFE listo y NIT ${nitRec || nitEmi} copiado). Tip: activa "Carpeta Auto-Desbloqueo" o pega tu "Token DIAN" arriba para descarga directa.`,
+          );
+        }
+        return false;
+      } catch {
+        if (!silentBatch) {
+          openDianAssistedAutoUnlockWindow({
+            cufe: row.cufe,
+            nitReceptor: nitRec,
+            nitEmisor: nitEmi,
+            docNumero: row.numero,
+          });
+        }
+        return false;
+      } finally {
+        setDownloadingIds((prev) => {
+          const next = new Set(prev);
+          next.delete(row.id);
+          return next;
+        });
+      }
+    },
+    [result, unlockedByCufe, dianTokenUrl, watchDirHandle, watchDirName, saveUnlockedItemToBoard, flash],
+  );
+
+  const handleBatchDownloadPdfs = useCallback(
+    async (rowsToDownload: ConciliacionRow[]) => {
+      if (rowsToDownload.length === 0) return;
+      if (!dianTokenUrl.trim()) {
+        setShowTokenBar(true);
+        flash(
+          "🔑 Pega arriba tu enlace 'Token Acceso DIAN' del correo para descargar múltiples facturas PDF de una sola vez.",
+        );
+        return;
+      }
+      let okCount = 0;
+      for (let i = 0; i < rowsToDownload.length; i++) {
+        const ok = await handleDirectDownloadPdf(rowsToDownload[i], true);
+        if (ok) okCount++;
+        else if (i === 0) {
+          flash(
+            "⚠️ La DIAN solicitó verificación humana Cloudflare Turnstile o el Token DIAN expiró. Descárgalas desde el botón PDF de la fila con Carpeta Auto-Desbloqueo activa.",
+          );
+          return;
+        }
+      }
+      if (okCount > 0) {
+        flash(
+          `🎉 ${okCount} facturas PDF descargadas y desbloqueadas. Haz clic en "ZIP Sin Clave (${okCount})" arriba para guardarlas juntas.`,
+        );
+      }
+    },
+    [dianTokenUrl, handleDirectDownloadPdf, flash],
+  );
 
   const hasActiveFilters = Boolean(
     (columnFilters.estado && columnFilters.estado.length > 0) ||
@@ -421,18 +731,63 @@ export function ResultBoard() {
           <span>{movName}</span>
         </div>
         <div className="no-print flex flex-wrap items-center gap-2">
-          {/* Botón Asistente DIAN CUFE y Quitar Contraseña PDF */}
+          {/* Controles integrados de Descarga PDF DIAN Sin Clave (Token 1-Clic + Carpeta Auto-Desbloqueo + Desbloqueo local) */}
+          <button
+            type="button"
+            onClick={handleConnectWatchFolder}
+            className={cn(
+              "inline-flex h-9 items-center gap-1.5 rounded-lg px-3 text-xs font-bold transition shadow-sm cursor-pointer",
+              watchDirHandle
+                ? "border border-ok/40 bg-ok-bg text-ok hover:bg-ok hover:text-white"
+                : "bg-teal text-white hover:bg-teal-deep",
+            )}
+            title="Conecta tu carpeta de Descargas: cada PDF con clave de la DIAN se convierte en _SIN_CLAVE.pdf y elimina el bloqueado automáticamente"
+          >
+            {watchDirHandle ? <FolderSync className="size-3.5" /> : <FolderOpen className="size-3.5" />}
+            <span>{watchDirHandle ? `Auto-Desbloqueo: ${watchDirName}` : "Carpeta Auto-Desbloqueo"}</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setShowTokenBar((v) => !v)}
+            className={cn(
+              "inline-flex h-9 items-center gap-1.5 rounded-lg border px-2.5 text-xs font-semibold transition cursor-pointer",
+              dianTokenUrl.trim()
+                ? "border-ok/40 bg-ok-bg text-ok"
+                : "border-line bg-bg-elevated text-ink hover:border-teal hover:text-teal",
+            )}
+            title="Conectar enlace oficial Token Acceso DIAN de tu correo para descarga directa desde el botón PDF de cada fila"
+          >
+            <KeyRound className="size-3.5 text-teal" />
+            <span>{dianTokenUrl.trim() ? "Token DIAN Activo" : "Token DIAN"}</span>
+          </button>
+
+          {unlockedList.length > 0 && (
+            <button
+              type="button"
+              onClick={() => {
+                const safeComp = (result.company.nombre || "DIAN").replace(/[^A-Za-z0-9]+/g, "_").slice(0, 18);
+                downloadUnlockedPdfsBundleZip(unlockedList, `Facturas_Sin_Clave_${safeComp}.zip`);
+                flash(`📦 Descargando .ZIP con ${unlockedList.length} facturas PDF sin contraseña.`);
+              }}
+              className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 px-3 text-xs font-bold text-white transition shadow-sm cursor-pointer"
+            >
+              <PackageCheck className="size-3.5" />
+              <span>ZIP Sin Clave ({unlockedList.length})</span>
+            </button>
+          )}
+
           <button
             type="button"
             onClick={() => {
               setDianUnlockerRow(selected ?? filtered.find((r) => Boolean(r.cufe)) ?? null);
               setShowDianUnlockerModal(true);
             }}
-            className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-teal px-3 text-xs font-bold text-white hover:bg-teal-deep transition shadow-sm cursor-pointer"
-            title="Consultar facturas en DIAN por CUFE con NIT sin DV y quitar contraseña a los PDF descargados"
+            className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-line bg-bg-elevated px-2.5 text-xs font-medium text-ink hover:border-teal hover:text-teal transition cursor-pointer"
+            title="Soltar PDFs/ZIPs locales para quitarles la contraseña"
           >
-            <Unlock className="size-3.5" />
-            <span>DIAN CUFE / Quitar Clave PDF</span>
+            <Unlock className="size-3.5 text-teal" />
+            <span>Quitar Clave PDF</span>
           </button>
 
           {/* Botón Acta Formal */}
@@ -593,6 +948,35 @@ export function ResultBoard() {
       </div>
 
       <ReplaceBar />
+      {showTokenBar && (
+        <div className="mt-3 flex flex-col sm:flex-row sm:items-center gap-2.5 rounded-xl border border-teal/40 bg-teal-soft/25 px-3.5 py-2.5 text-xs animate-in fade-in">
+          <div className="flex items-center gap-2 shrink-0 font-bold text-teal-deep dark:text-teal">
+            <KeyRound className="size-4" />
+            <span>Enlace Token Acceso DIAN (del correo DIAN):</span>
+          </div>
+          <input
+            type="url"
+            value={dianTokenUrl}
+            onChange={(e) => {
+              const val = e.target.value;
+              setDianTokenUrl(val);
+              try {
+                if (val.trim()) sessionStorage.setItem("conciliador_dian_auth_token_url_v1", val.trim());
+                else sessionStorage.removeItem("conciliador_dian_auth_token_url_v1");
+              } catch {}
+            }}
+            placeholder="https://catalogo-vpfe.dian.gov.co/User/AuthToken?pk=...&rk=...&token=..."
+            className="h-8 flex-1 rounded-lg border border-line bg-bg-elevated px-3 font-mono text-xs text-ink outline-none focus:border-teal"
+          />
+          <button
+            type="button"
+            onClick={() => setShowTokenBar(false)}
+            className="rounded-lg bg-teal px-3 py-1.5 font-bold text-white hover:bg-teal-deep cursor-pointer shrink-0"
+          >
+            Guardar
+          </button>
+        </div>
+      )}
       {error ? (
         <p className="mt-3 rounded-md bg-danger-bg px-3 py-2 text-sm text-danger">{error}</p>
       ) : null}
@@ -1047,6 +1431,10 @@ export function ResultBoard() {
                   selectedId={selectedId}
                   reviews={reviews}
                   onSelect={select}
+                  onDirectDownloadPdf={(r) => void handleDirectDownloadPdf(r)}
+                  onBatchDownloadPdfs={(rowsBatch) => void handleBatchDownloadPdfs(rowsBatch)}
+                  downloadingIds={downloadingIds}
+                  unlockedCufes={unlockedCufeSet}
                   onOpenDianUnlocker={(r) => {
                     setDianUnlockerRow(r);
                     setShowDianUnlockerModal(true);
@@ -1067,6 +1455,10 @@ export function ResultBoard() {
               selectedId={selectedId}
               reviews={reviews}
               onSelect={select}
+              onDirectDownloadPdf={(r) => void handleDirectDownloadPdf(r)}
+              onBatchDownloadPdfs={(rowsBatch) => void handleBatchDownloadPdfs(rowsBatch)}
+              downloadingIds={downloadingIds}
+              unlockedCufes={unlockedCufeSet}
               onOpenDianUnlocker={(r) => {
                 setDianUnlockerRow(r);
                 setShowDianUnlockerModal(true);
@@ -1083,6 +1475,9 @@ export function ResultBoard() {
           onClose={() => select(null)}
           onPrev={selectedIndex > 0 ? () => select(filtered[selectedIndex - 1].id) : undefined}
           onNext={selectedIndex < filtered.length - 1 ? () => select(filtered[selectedIndex + 1].id) : undefined}
+          onDirectDownloadPdf={(r) => void handleDirectDownloadPdf(r)}
+          isDownloadingPdf={downloadingIds.has(selected.id)}
+          isPdfUnlocked={Boolean(selected.cufe && unlockedCufeSet.has(selected.cufe.toLowerCase()))}
           onOpenDianUnlocker={(r) => {
             setDianUnlockerRow(r);
             setShowDianUnlockerModal(true);

@@ -6,7 +6,7 @@ import { ThemeToggle } from "@/components/theme-toggle";
 import { useConciliacion } from "@/lib/store";
 import { TributoAuthGuardian, TributoUserBadge } from "@/components/tributo-auth-guardian";
 import { ToastHost } from "@/components/audit-chrome";
-import { FileCheck, BarChart3, Landmark, Unlock } from "lucide-react";
+import { FileCheck, BarChart3, Landmark } from "lucide-react";
 import { AppLogo } from "@/components/app-logo";
 import { cn } from "@/lib/cn";
 
@@ -18,9 +18,6 @@ const DashboardBi = lazy(() =>
 );
 const ConciliacionBancariaView = lazy(() =>
   import("@/components/conciliacion-bancaria").then((m) => ({ default: m.ConciliacionBancariaView }))
-);
-const FacturasDianModule = lazy(() =>
-  import("@/components/facturas-dian-module").then((m) => ({ default: m.FacturasDianModule }))
 );
 
 import {
@@ -111,13 +108,13 @@ function ConciliadorApp() {
           {/* Selector de Módulos (Tabs Principales de la Suite) */}
           <nav
             aria-label="Módulos principales"
-            className="order-3 lg:order-2 flex w-full lg:w-auto overflow-x-auto items-center gap-1 rounded-xl border border-line bg-bg-subtle/80 p-1 shadow-2xs custom-scrollbar"
+            className="order-3 sm:order-2 flex w-full sm:w-auto items-center gap-1 rounded-xl border border-line bg-bg-subtle/80 p-1 shadow-2xs"
           >
             <button
               type="button"
               onClick={() => setActiveModule("dian")}
               className={cn(
-                "flex-1 lg:flex-initial flex items-center justify-center gap-1.5 px-2.5 sm:px-3.5 py-1.5 rounded-lg text-xs font-bold transition cursor-pointer select-none whitespace-nowrap",
+                "flex-1 sm:flex-initial flex items-center justify-center gap-1.5 px-2.5 sm:px-3.5 py-1.5 rounded-lg text-xs font-bold transition cursor-pointer select-none whitespace-nowrap",
                 activeModule === "dian"
                   ? "bg-teal text-white shadow-xs font-extrabold"
                   : "text-ink-muted hover:text-ink hover:bg-bg-surface"
@@ -129,23 +126,9 @@ function ConciliadorApp() {
 
             <button
               type="button"
-              onClick={() => setActiveModule("facturas_dian")}
-              className={cn(
-                "flex-1 lg:flex-initial flex items-center justify-center gap-1.5 px-2.5 sm:px-3.5 py-1.5 rounded-lg text-xs font-bold transition cursor-pointer select-none whitespace-nowrap",
-                activeModule === "facturas_dian"
-                  ? "bg-teal text-white shadow-xs font-extrabold"
-                  : "text-ink-muted hover:text-ink hover:bg-bg-surface"
-              )}
-            >
-              <Unlock className="size-3.5 shrink-0" />
-              <span>Facturas PDF DIAN</span>
-            </button>
-
-            <button
-              type="button"
               onClick={() => setActiveModule("dashboard_bi")}
               className={cn(
-                "flex-1 lg:flex-initial flex items-center justify-center gap-1.5 px-2.5 sm:px-3.5 py-1.5 rounded-lg text-xs font-bold transition cursor-pointer select-none whitespace-nowrap",
+                "flex-1 sm:flex-initial flex items-center justify-center gap-1.5 px-2.5 sm:px-3.5 py-1.5 rounded-lg text-xs font-bold transition cursor-pointer select-none whitespace-nowrap",
                 activeModule === "dashboard_bi"
                   ? "bg-teal text-white shadow-xs font-extrabold"
                   : "text-ink-muted hover:text-ink hover:bg-bg-surface"
@@ -159,7 +142,7 @@ function ConciliadorApp() {
               type="button"
               onClick={() => setActiveModule("bancos")}
               className={cn(
-                "flex-1 lg:flex-initial flex items-center justify-center gap-1.5 px-2.5 sm:px-3.5 py-1.5 rounded-lg text-xs font-bold transition cursor-pointer select-none whitespace-nowrap",
+                "flex-1 sm:flex-initial flex items-center justify-center gap-1.5 px-2.5 sm:px-3.5 py-1.5 rounded-lg text-xs font-bold transition cursor-pointer select-none whitespace-nowrap",
                 activeModule === "bancos"
                   ? "bg-teal text-white shadow-xs font-extrabold"
                   : "text-ink-muted hover:text-ink hover:bg-bg-surface"
@@ -171,7 +154,7 @@ function ConciliadorApp() {
           </nav>
 
           {/* Acciones Derecha: Modo Oscuro, User Badge, Link */}
-          <div className="order-2 lg:order-3 flex items-center gap-2 text-xs shrink-0">
+          <div className="order-2 sm:order-3 flex items-center gap-2 text-xs shrink-0">
             {/* Toggle de Modo Oscuro Ejecutivo */}
             <ThemeToggle />
 
@@ -195,28 +178,8 @@ function ConciliadorApp() {
         {/* Pestaña: Conciliador DIAN (Facturas vs Libros) */}
         {activeModule === "dian" && (
           <div className="w-full">
-            {result ? (
-              <ResultBoard />
-            ) : (
-              <UploadPanel onOpenFacturasDian={() => setActiveModule("facturas_dian")} />
-            )}
+            {result ? <ResultBoard /> : <UploadPanel />}
           </div>
-        )}
-
-        {/* Pestaña: Facturas PDF DIAN (Descarga Directa + Desbloqueo Instantáneo Sin Clave) */}
-        {activeModule === "facturas_dian" && (
-          <Suspense
-            fallback={
-              <div className="mx-auto w-full max-w-[1600px] p-12 text-center text-ink-muted">
-                <div className="inline-block size-6 animate-spin rounded-full border-2 border-teal border-t-transparent mb-2" />
-                <p className="text-xs">Cargando Bóveda y Descargador de Facturas PDF DIAN...</p>
-              </div>
-            }
-          >
-            <div className="w-full">
-              <FacturasDianModule />
-            </div>
-          </Suspense>
         )}
 
         {/* Pestaña: Dashboard BI */}

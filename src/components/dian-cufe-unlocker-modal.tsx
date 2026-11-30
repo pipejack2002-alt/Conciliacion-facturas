@@ -29,17 +29,14 @@ import {
 import type { ConciliacionResult, ConciliacionRow } from "@/lib/types";
 import { formatMoneyExact, formatDate } from "@/lib/format";
 import {
-  EXTENSION_VERSION,
   buildDianQrDirectUrl,
   buildDianSearchDocumentUrl,
-  buildDianAutofillBookmarklet,
   getNitSinDv,
   buildCandidatePasswordsForDianPdf,
   unlockDianPdfBuffer,
   extractPdfsFromZipBuffer,
   downloadUnlockedPdf,
   saveUnlockedPdfWithPicker,
-  downloadDianAutofillExtensionZip,
   type UnlockedDianPdfResult,
 } from "@/lib/dian-pdf-unlocker";
 import { useConciliacion } from "@/lib/store";
@@ -146,11 +143,6 @@ export function DianCufeUnlockerModal({
       result.rows,
       customNitPassword,
     ],
-  );
-
-  const bookmarkletHref = useMemo(
-    () => buildDianAutofillBookmarklet(activeRow?.cufe || "", primaryNitSinDv),
-    [activeRow?.cufe, primaryNitSinDv],
   );
 
   const processSingleWatchedFile = async (file: File, dirHandle: any) => {
@@ -938,52 +930,15 @@ export function DianCufeUnlockerModal({
                       </button>
                     </div>
 
-                    {/* Extensión Chrome/Edge + Mini-Ventana Flotante + Botón Favoritos */}
-                    <div className="rounded-xl border border-teal/40 bg-teal-soft/20 p-3 space-y-2 text-[11px]">
-                      <div className="flex flex-wrap items-center justify-between gap-2">
-                        <span className="font-bold text-teal-deep">
-                          🧩 Autollenado CUFE+NIT y Descarga Desbloqueada Automática (v{EXTENSION_VERSION})
-                        </span>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            downloadDianAutofillExtensionZip();
-                            flash(
-                              `Extensión actualizada v${EXTENSION_VERSION} descargada (extension-dian-autofill-v${EXTENSION_VERSION}.zip). También está sincronizada en la carpeta extension-dian-autofill de tu proyecto.`,
-                            );
-                          }}
-                          className="inline-flex items-center gap-1.5 rounded-lg bg-teal px-2.5 py-1 text-[11px] font-bold text-white hover:bg-teal-deep transition shadow-2xs cursor-pointer"
-                        >
-                          <Download className="size-3.5" />
-                          <span>Descargar Extensión Chrome / Edge v{EXTENSION_VERSION} (.ZIP)</span>
-                        </button>
-                      </div>
-                      <p className="text-ink-muted leading-snug">
-                        Instálala o recárgala (🔄) en <code className="font-mono">chrome://extensions</code> o <code className="font-mono">edge://extensions</code> → <strong>Cargar descomprimida</strong> → carpeta <code className="font-mono font-semibold text-ink">extension-dian-autofill</code>. Rellena el <strong>CUFE + NIT sin DV</strong>, desbloquea el PDF automáticamente y lo guarda con el <strong>Prefijo y Número de Factura</strong> (ej. <code className="font-mono">{activeRow.numero || "FE-29159"}.pdf</code>).
-                      </p>
-                      <div className="flex flex-wrap items-center justify-between gap-2 pt-1 border-t border-teal/20">
-                        <button
-                          type="button"
-                          onClick={handleOpenFloatingMiniHelper}
-                          className="inline-flex items-center gap-1.5 font-bold text-teal hover:underline cursor-pointer"
-                        >
-                          <PictureInPicture2 className="size-3.5" />
-                          <span>📌 Mini-Ventana Flotante sobre DIAN</span>
-                        </button>
-
-                        <a
-                          href={bookmarkletHref}
-                          onClick={(e) => {
-                            e.preventDefault();
-                            flash(
-                              "Arrastra este botón '⚡ Autollenar DIAN' hacia la barra superior de Favoritos de tu navegador.",
-                            );
-                          }}
-                          className="inline-flex items-center gap-1 rounded-md bg-amber-100 dark:bg-amber-950/70 border border-amber-300 px-2 py-0.5 font-bold text-amber-950 dark:text-amber-200 cursor-grab"
-                        >
-                          ⚡ Autollenar CUFE+NIT (Arrastrar a Favoritos)
-                        </a>
-                      </div>
+                    <div className="flex items-center justify-between gap-2 pt-1">
+                      <button
+                        type="button"
+                        onClick={handleOpenFloatingMiniHelper}
+                        className="inline-flex items-center gap-1.5 text-xs font-bold text-teal hover:underline cursor-pointer"
+                      >
+                        <PictureInPicture2 className="size-3.5" />
+                        <span>📌 Abrir Mini-Ventana Flotante (CUFE + NIT sin DV)</span>
+                      </button>
                     </div>
                   </div>
                 </div>

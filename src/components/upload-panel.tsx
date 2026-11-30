@@ -14,7 +14,6 @@ import {
   Trash2,
   FileCheck,
   Lock,
-  Unlock,
   SlidersHorizontal,
 } from "lucide-react";
 import type * as XLSX from "xlsx";
@@ -41,7 +40,7 @@ import { GuiaConciliacionModal } from "./guia-conciliacion-modal";
 import { ColumnMapperModal } from "./column-mapper-modal";
 import { cn } from "@/lib/cn";
 
-export function UploadPanel({ onOpenFacturasDian }: { onOpenFacturasDian?: () => void }) {
+export function UploadPanel() {
   const setFiles = useConciliacion((s) => s.setFiles);
   const loadHistorySession = useConciliacion((s) => s.loadHistorySession);
   const setError = useConciliacion((s) => s.setError);
@@ -288,18 +287,6 @@ export function UploadPanel({ onOpenFacturasDian }: { onOpenFacturasDian?: () =>
             <Sparkles className="size-3.5" />
             <span>Probar con Caso Demo DIAN + Libros</span>
           </button>
-
-          {onOpenFacturasDian && (
-            <button
-              type="button"
-              onClick={onOpenFacturasDian}
-              className="inline-flex items-center gap-1.5 text-xs font-bold text-teal-deep dark:text-teal bg-teal-soft/50 hover:bg-teal hover:text-white px-3.5 py-1.5 rounded-xl border border-teal/40 shadow-2xs hover:shadow-sm transition cursor-pointer"
-              title="Subir solo el reporte DIAN para descargar facturas en PDF y quitarles la contraseña enseguida"
-            >
-              <Unlock className="size-3.5" />
-              <span>Descargar PDFs DIAN Sin Clave</span>
-            </button>
-          )}
         </div>
       </div>
 

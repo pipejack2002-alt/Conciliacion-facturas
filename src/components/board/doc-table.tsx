@@ -1,5 +1,5 @@
 import { useMemo, useState, useEffect } from "react";
-import { ArrowUp, ArrowDown, AlertTriangle, Sparkles, Copy, ShieldCheck, Unlock } from "lucide-react";
+import { ArrowUp, ArrowDown, AlertTriangle, Sparkles, Copy, ShieldCheck, Download, Loader2 } from "lucide-react";
 import { BadgeEstado } from "../badge-estado";
 import { reviewOf, useConciliacion, type Review } from "@/lib/store";
 import { daysAgo, formatDate, formatMoneyExact } from "@/lib/format";
@@ -19,6 +19,10 @@ export function DocTable({
   reviews,
   onSelect,
   onOpenDianUnlocker,
+  onDirectDownloadPdf,
+  onBatchDownloadPdfs,
+  downloadingIds,
+  unlockedCufes,
   footer,
   compact,
 }: {
@@ -27,6 +31,10 @@ export function DocTable({
   reviews: Record<string, Review>;
   onSelect: (id: string) => void;
   onOpenDianUnlocker?: (row: ConciliacionRow) => void;
+  onDirectDownloadPdf?: (row: ConciliacionRow) => void;
+  onBatchDownloadPdfs?: (rows: ConciliacionRow[]) => void;
+  downloadingIds?: Set<string>;
+  unlockedCufes?: Set<string>;
   footer?: string;
   compact?: boolean;
 }) {
@@ -915,35 +923,61 @@ export function DocTable({
                   </div>
                 </div>
               </td>
-              <td className="px-2 py-2 min-w-[105px]">
-                {r.cufe ? (
-                  <div className="flex items-center gap-1" onClick={(e) => e.stopPropagation()}>
-                    <CopyButton
-                      text={r.cufe}
-                      label="Copiar CUFE"
-                      successMessage="CUFE copiado al portapapeles"
-                      className="group inline-flex items-center gap-1 max-w-[5.2rem] truncate rounded px-1 py-0.5 font-mono text-[10px] text-ink-muted hover:bg-teal-soft hover:text-teal transition cursor-pointer"
-                    >
-                      <Copy className="size-2.5 shrink-0 opacity-40 group-hover:opacity-100 transition-opacity" />
-                      <span className="truncate">{r.cufe}</span>
-                    </CopyButton>
-                    {onOpenDianUnlocker && (
-                      <button
-                        type="button"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          navigator.clipboard?.writeText(r.cufe).catch(() => {});
-                          onOpenDianUnlocker(r);
-                        }}
-                        title="Consultar factura en DIAN por CUFE y quitar contraseña al PDF descargado"
-                        className="inline-flex items-center gap-0.5 rounded border border-teal/40 bg-teal-soft/50 px-1.5 py-0.5 text-[10px] font-bold text-teal hover:bg-teal hover:text-white transition cursor-pointer shrink-0"
+              <td className="px-2 py-2 min-w-[125px]">
+                {r.cufe ? (() => {
+                  const isDownloading = Boolean(downloadingIds?.has(r.id));
+                  const isUnlockedReady = Boolean(unlockedCufes?.has(r.cufe.toLowerCase()));
+                  return (
+                    <div className="flex items-center gap-1" onClick={(e) => e.stopPropagation()}>
+                      <CopyButton
+                        text={r.cufe}
+                        label="Copiar CUFE"
+                        successMessage="CUFE copiado al portapapeles"
+                        className="group inline-flex items-center gap-1 max-w-[4.6rem] truncate rounded px-1 py-0.5 font-mono text-[10px] text-ink-muted hover:bg-teal-soft hover:text-teal transition cursor-pointer"
                       >
-                        <Unlock className="size-2.5 shrink-0" />
-                        <span>DIAN</span>
-                      </button>
-                    )}
-                  </div>
-                ) : (
+                        <Copy className="size-2.5 shrink-0 opacity-40 group-hover:opacity-100 transition-opacity" />
+                        <span className="truncate">{r.cufe}</span>
+                      </CopyButton>
+                      {(onDirectDownloadPdf || onOpenDianUnlocker) && (
+                        <button
+                          type="button"
+                          disabled={isDownloading}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            if (onDirectDownloadPdf) {
+                              onDirectDownloadPdf(r);
+                            } else if (onOpenDianUnlocker) {
+                              onOpenDianUnlocker(r);
+                            }
+                          }}
+                          title={
+                            isUnlockedReady
+                              ? `Descargar ${r.numero}_SIN_CLAVE.pdf (ya libre de contraseña)`
+                              : `Descargar PDF de ${r.numero} sin contraseña`
+                          }
+                          className={cn(
+                            "inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-[10.5px] font-extrabold transition cursor-pointer shrink-0 shadow-2xs disabled:opacity-60",
+                            isUnlockedReady
+                              ? "border-ok/40 bg-ok-bg text-ok hover:bg-ok hover:text-white"
+                              : "border-teal/50 bg-teal text-white hover:bg-teal-deep",
+                          )}
+                        >
+                          {isDownloading ? (
+                            <>
+                              <Loader2 className="size-2.5 shrink-0 animate-spin" />
+                              <span>PDF…</span>
+                            </>
+                          ) : (
+                            <>
+                              <Download className="size-2.5 shrink-0" />
+                              <span>{isUnlockedReady ? "Sin Clave" : "PDF"}</span>
+                            </>
+                          )}
+                        </button>
+                      )}
+                    </div>
+                  );
+                })() : (
                   <span className="text-ink-subtle text-xs">—</span>
                 )}
               </td>
@@ -1032,6 +1066,7 @@ export function DocTable({
         selectedRows={selectedRowsList}
         onMarkValidated={handleBatchMark}
         onExportSelected={handleBatchExport}
+        onDownloadPdfs={onBatchDownloadPdfs}
         onClearSelection={() => setSelectedBatchIds(new Set())}
       />
     )}
