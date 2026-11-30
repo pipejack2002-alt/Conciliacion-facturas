@@ -1,28 +1,113 @@
 import { createServerFn } from "@tanstack/react-start";
+import { createHash } from "node:crypto";
 import { getSql } from "./db.ts";
 import type { HistoryEntry } from "./history-store.ts";
+import { verifyTributoToken } from "./tributo-auth.ts";
 
 interface FetchHistoryPayload {
   userId: string;
+  authToken?: string;
 }
 
 interface SaveHistoryPayload {
   userId: string;
   userEmail?: string;
+  authToken?: string;
   entry: HistoryEntry;
 }
 
 interface DeleteHistoryPayload {
   id: string;
   userId: string;
+  authToken?: string;
 }
 
 interface ClearHistoryPayload {
   userId: string;
+  authToken?: string;
 }
 
 interface CloudStatusPayload {
   userId?: string;
+  authToken?: string;
+}
+
+const VERIFIED_TOKEN_CACHE_TTL_MS = 5 * 60 * 1000;
+const verifiedTokenCache = new Map<string, { userKey: string; expiresAt: number }>();
+
+function hashToken(token: string): string {
+  return createHash("sha256").update(token).digest("hex");
+}
+
+/**
+ * Verifica criptográficamente el token SSO de TributoApp en el servidor
+ * y extrae la identidad real del usuario autenticado para impedir suplantación de userId.
+ */
+export async function resolveVerifiedServerUser(
+  claimedUserId?: string,
+  authToken?: string,
+): Promise<{ ok: boolean; userKey: string; error?: string }> {
+  const cleanClaimed = (claimedUserId || "").trim().toLowerCase();
+  const cleanToken = (authToken || "").trim();
+  const isDeployedProd = Boolean(typeof process !== "undefined" && process.env.VERCEL);
+
+  if (cleanToken) {
+    const now = Date.now();
+    // Limpieza ligera de entradas expiradas
+    if (verifiedTokenCache.size > 200) {
+      for (const [k, v] of verifiedTokenCache) {
+        if (v.expiresAt <= now) verifiedTokenCache.delete(k);
+      }
+    }
+
+    const tokenHash = hashToken(cleanToken);
+    const cached = verifiedTokenCache.get(tokenHash);
+    if (cached && cached.expiresAt > now) {
+      return { ok: true, userKey: cached.userKey };
+    }
+
+    const verified = await verifyTributoToken(cleanToken);
+    if (!verified.success || !verified.session?.valid || !verified.session.user) {
+      return {
+        ok: false,
+        userKey: "",
+        error: verified.error || "Sesión SSO no válida o expirada",
+      };
+    }
+
+    const u = verified.session.user;
+    const realKey =
+      (typeof u.email === "string" && u.email.trim()
+        ? u.email.trim().toLowerCase()
+        : u.id != null
+          ? String(u.id).trim().toLowerCase()
+          : "") || cleanClaimed;
+
+    if (!realKey) {
+      return { ok: false, userKey: "", error: "No se pudo determinar el usuario del token" };
+    }
+
+    verifiedTokenCache.set(tokenHash, {
+      userKey: realKey,
+      expiresAt: now + VERIFIED_TOKEN_CACHE_TTL_MS,
+    });
+    return { ok: true, userKey: realKey };
+  }
+
+  // En producción desplegada (Vercel), exigir siempre token verificado para operaciones de datos
+  if (isDeployedProd) {
+    return {
+      ok: false,
+      userKey: "",
+      error: "Autenticación requerida para acceder al historial en la nube",
+    };
+  }
+
+  // En desarrollo local / PGLite offline permitir el identificador local no vacío
+  if (!cleanClaimed || cleanClaimed === "invitado") {
+    return { ok: false, userKey: "", error: "Usuario local requerido" };
+  }
+  return { ok: true, userKey: cleanClaimed };
 }
 
 export interface CloudStatusResult {
@@ -94,11 +179,13 @@ export const getCloudStatusServerFn = createServerFn({ method: "POST" })
 
       let userEntriesCount = 0;
       if (data.userId && data.userId.trim()) {
-        const normalized = data.userId.trim().toLowerCase();
-        const countRes = await sql<{ count: string | number }>`
-          SELECT count(*) as count FROM historial_conciliaciones WHERE user_id = ${normalized}
-        `;
-        userEntriesCount = Number(countRes[0]?.count || 0);
+        const authRes = await resolveVerifiedServerUser(data.userId, data.authToken);
+        if (authRes.ok && authRes.userKey) {
+          const countRes = await sql<{ count: string | number }>`
+            SELECT count(*) as count FROM historial_conciliaciones WHERE user_id = ${authRes.userKey}
+          `;
+          userEntriesCount = Number(countRes[0]?.count || 0);
+        }
       }
 
       return {
@@ -128,18 +215,18 @@ export const getCloudStatusServerFn = createServerFn({ method: "POST" })
 
 /**
  * Obtiene el historial de conciliaciones de la base de datos (Neon/Postgres/PGLite)
- * aislado estrictamente por el identificador del usuario activo.
+ * aislado estrictamente por el identificador verificado del usuario activo.
  */
 export const getUserHistoryServerFn = createServerFn({ method: "POST" })
   .validator((d: FetchHistoryPayload) => d)
   .handler(async ({ data }) => {
-    const { userId } = data;
-    if (!userId || !userId.trim()) return [];
+    const authRes = await resolveVerifiedServerUser(data.userId, data.authToken);
+    if (!authRes.ok || !authRes.userKey) return [];
 
     try {
       const sql = await getSql();
       await ensureHistoryTableReady(sql);
-      const normalizedUserId = userId.trim().toLowerCase();
+      const normalizedUserId = authRes.userKey;
 
       const rows = await sql<{
         id: string;
@@ -207,20 +294,21 @@ export const getUserHistoryServerFn = createServerFn({ method: "POST" })
   });
 
 /**
- * Guarda o actualiza una sesión de conciliación en la nube para el usuario actual.
+ * Guarda o actualiza una sesión de conciliación en la nube para el usuario autenticado.
  */
 export const saveUserHistoryServerFn = createServerFn({ method: "POST" })
   .validator((d: SaveHistoryPayload) => d)
   .handler(async ({ data }) => {
-    const { userId, userEmail, entry } = data;
-    if (!userId || !userId.trim()) {
-      return { success: false, error: "userId requerido" };
+    const { userEmail, entry } = data;
+    const authRes = await resolveVerifiedServerUser(data.userId, data.authToken);
+    if (!authRes.ok || !authRes.userKey) {
+      return { success: false, error: authRes.error || "No autorizado" };
     }
 
     try {
       const sql = await getSql();
       await ensureHistoryTableReady(sql);
-      const normalizedUserId = userId.trim().toLowerCase();
+      const normalizedUserId = authRes.userKey;
       const totalsJson = JSON.stringify(entry.totals || {});
       const resultJson = JSON.stringify(entry.result || {});
       const reviewsJson = entry.reviews ? JSON.stringify(entry.reviews) : null;
@@ -235,7 +323,7 @@ export const saveUserHistoryServerFn = createServerFn({ method: "POST" })
         ) VALUES (
           ${entry.id},
           ${normalizedUserId},
-          ${userEmail || null},
+          ${userEmail || (normalizedUserId.includes("@") ? normalizedUserId : null)},
           ${companyNit},
           ${companyNombre},
           ${entry.periodLabel || null},
@@ -258,6 +346,7 @@ export const saveUserHistoryServerFn = createServerFn({ method: "POST" })
           result = EXCLUDED.result,
           reviews = EXCLUDED.reviews,
           updated_at = now()
+        WHERE historial_conciliaciones.user_id = EXCLUDED.user_id
       `;
 
       return { success: true };
@@ -268,18 +357,22 @@ export const saveUserHistoryServerFn = createServerFn({ method: "POST" })
   });
 
 /**
- * Elimina una sesión del historial en la nube por su ID y usuario.
+ * Elimina una sesión del historial en la nube por su ID y usuario verificado.
  */
 export const deleteUserHistoryServerFn = createServerFn({ method: "POST" })
   .validator((d: DeleteHistoryPayload) => d)
   .handler(async ({ data }) => {
-    const { id, userId } = data;
-    if (!id || !userId) return { success: false };
+    const { id } = data;
+    if (!id) return { success: false };
+    const authRes = await resolveVerifiedServerUser(data.userId, data.authToken);
+    if (!authRes.ok || !authRes.userKey) {
+      return { success: false, error: authRes.error || "No autorizado" };
+    }
 
     try {
       const sql = await getSql();
       await ensureHistoryTableReady(sql);
-      const normalizedUserId = userId.trim().toLowerCase();
+      const normalizedUserId = authRes.userKey;
 
       await sql`
         DELETE FROM historial_conciliaciones
@@ -293,18 +386,20 @@ export const deleteUserHistoryServerFn = createServerFn({ method: "POST" })
   });
 
 /**
- * Elimina todo el historial del usuario en la nube.
+ * Elimina todo el historial del usuario verificado en la nube.
  */
 export const clearUserHistoryServerFn = createServerFn({ method: "POST" })
   .validator((d: ClearHistoryPayload) => d)
   .handler(async ({ data }) => {
-    const { userId } = data;
-    if (!userId) return { success: false };
+    const authRes = await resolveVerifiedServerUser(data.userId, data.authToken);
+    if (!authRes.ok || !authRes.userKey) {
+      return { success: false, error: authRes.error || "No autorizado" };
+    }
 
     try {
       const sql = await getSql();
       await ensureHistoryTableReady(sql);
-      const normalizedUserId = userId.trim().toLowerCase();
+      const normalizedUserId = authRes.userKey;
 
       await sql`
         DELETE FROM historial_conciliaciones

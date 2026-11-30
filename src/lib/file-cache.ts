@@ -124,9 +124,11 @@ export function reconstructDianFromRows(
       nitReceptor: isEmitido ? cpNit : compNit,
       nombreReceptor: isEmitido ? cpNom : compNom,
       iva: r.iva || 0,
+      inc: r.inc || 0,
       total: r.totalDian || 0,
       estadoDian: "",
       grupo: r.grupo || (isEmitido ? "Emitido" : "Recibido"),
+      formaPago: r.formaPago || "",
     };
   });
 }

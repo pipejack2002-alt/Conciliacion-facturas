@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { CheckCircle2, FileSpreadsheet, RefreshCw, X } from "lucide-react";
 import { parseDianSheet, parseMovSheet, readWorkbook } from "@/lib/parse-excel";
+import { parseDianXmlOrZipFile } from "@/lib/parse-dian-xml";
 import { useConciliacion } from "@/lib/store";
 import type { AuditDelta } from "@/lib/reviews";
 
@@ -91,11 +92,13 @@ export function ReplaceBar() {
     setBusy("dian");
     setError(null);
     try {
-      const wb = await readWorkbook(file);
-      const dian = parseDianSheet(wb);
+      const isXmlOrZip = /\.(xml|zip)$/i.test(file.name);
+      const dian = isXmlOrZip
+        ? await parseDianXmlOrZipFile(file)
+        : parseDianSheet(await readWorkbook(file));
       if (!dian.length) {
         throw new Error(
-          `No se pudieron leer documentos en el reporte DIAN "${file.name}". Verifica que contenga las columnas oficiales de la DIAN.`
+          `No se pudieron leer documentos en el reporte DIAN "${file.name}". Verifica que sea un Excel/CSV oficial DIAN o un ZIP/XML UBL 2.1.`
         );
       }
       await replaceDian(dian, file.name);
@@ -163,7 +166,7 @@ export function ReplaceBar() {
       <input
         ref={dianRef}
         type="file"
-        accept=".xlsx,.xls"
+        accept=".xlsx,.xls,.csv,.xml,.zip"
         className="hidden"
         onChange={(e) => {
           const f = e.target.files?.[0];
@@ -173,7 +176,7 @@ export function ReplaceBar() {
       <input
         ref={movRef}
         type="file"
-        accept=".xlsx,.xls"
+        accept=".xlsx,.xls,.csv"
         className="hidden"
         onChange={(e) => {
           const f = e.target.files?.[0];

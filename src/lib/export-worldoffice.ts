@@ -3,36 +3,52 @@ import type { CompanyInfo, ConciliacionRow, MovLine } from "./types.ts";
 import { inferPucAccountForRow } from "./puc-classifier.ts";
 
 /**
- * Genera la plantilla oficial de importación masiva de compras y causaciones
- * compatible con World Office (Estructura de Documentos Contables / Facturas de Compra).
+ * Genera la plantilla oficial de importación masiva de compras, notas crédito y retenciones
+ * compatible con World Office (Estructura de Documentos Contables FC / NCC).
  */
 export function exportWorldOfficeTemplateXlsx(
   rows: ConciliacionRow[],
   company: CompanyInfo,
   periodLabel: string,
   movLines: MovLine[] = [],
-): void {
+): number {
   const pendingRows = rows.filter(
     (r) => r.prioridad === "audit" && (r.estado === "pendiente" || r.estado === "posible_typo"),
   );
-  const targetRows = pendingRows.length > 0 ? pendingRows : rows;
+  if (pendingRows.length === 0) {
+    return 0;
+  }
 
   const data: Array<Record<string, any>> = [];
 
-  targetRows.forEach((r, idx) => {
-    const net = Math.max(0, r.totalDian - (r.iva || 0));
-    const iva = r.iva || 0;
-    const total = r.totalDian;
+  pendingRows.forEach((r, idx) => {
+    const isNC = /nota\s*(?:de\s*)?cr[eé]dito/i.test(r.tipo || "");
+    const tipoDoc = isNC ? "NCC" : "FC";
+    const iva = Math.round((r.iva || 0) * 100) / 100;
+    const total = Math.round((r.totalDian || 0) * 100) / 100;
+    const net = Math.max(0, Math.round((total - iva) * 100) / 100);
+    const baseImpuestos = Math.max(0, Math.round((net - (r.inc || 0)) * 100) / 100);
     const docDate = r.fecha ? r.fecha.slice(0, 10) : new Date().toISOString().slice(0, 10);
-    const prefijo = r.prefijo || "FC";
+    const prefijo = r.prefijo || tipoDoc;
     const folio = r.folio || String(idx + 1);
     const docRef = r.numero || `${prefijo}-${folio}`;
     const cleanNit = (r.nitContraparte || "").replace(/\D/g, "");
-    const puc = inferPucAccountForRow(r, movLines);
+    const puc = inferPucAccountForRow(r, movLines, company.nit);
+    const cc = puc.centroCosto || "01";
 
-    // 1. Registro Débito: Gasto / Costo / Compra
+    const reteFuente =
+      !isNC && puc.cuentaReteFuente && puc.tarifaReteFuente && baseImpuestos > 0
+        ? Math.round(baseImpuestos * puc.tarifaReteFuente)
+        : 0;
+    const reteIca =
+      !isNC && puc.cuentaReteIca && puc.tarifaReteIca && baseImpuestos > 0
+        ? Math.round(baseImpuestos * puc.tarifaReteIca)
+        : 0;
+    const netoPagar = Math.max(0, Math.round((total - reteFuente - reteIca) * 100) / 100);
+
+    // 1. Gasto / Costo / Compra
     data.push({
-      "Tipo Documento": "FC",
+      "Tipo Documento": tipoDoc,
       "Prefijo": prefijo,
       "Número Documento": folio,
       "Fecha (AAAA-MM-DD)": docDate,
@@ -40,18 +56,18 @@ export function exportWorldOfficeTemplateXlsx(
       "Razón Social": r.nombreContraparte,
       "Código Cuenta Contable": puc.cuentaGasto,
       "Nombre Cuenta": puc.nombreGasto,
-      "Centro Costo": "01",
+      "Centro Costo": cc,
       "Documento Referencia": docRef,
-      "Valor Débito": net,
-      "Valor Crédito": 0,
-      "Base Impuesto": net,
-      "Detalle / Observación": `Causación Factura Electrónica ${docRef}`,
+      "Valor Débito": isNC ? 0 : net,
+      "Valor Crédito": isNC ? net : 0,
+      "Base Impuesto": baseImpuestos,
+      "Detalle / Observación": `${isNC ? "Devolución NC" : "Causación Factura Electrónica"} ${docRef}`,
     });
 
-    // 2. Registro Débito: IVA Descontable (si aplica)
+    // 2. IVA Descontable
     if (iva > 0) {
       data.push({
-        "Tipo Documento": "FC",
+        "Tipo Documento": tipoDoc,
         "Prefijo": prefijo,
         "Número Documento": folio,
         "Fecha (AAAA-MM-DD)": docDate,
@@ -59,18 +75,58 @@ export function exportWorldOfficeTemplateXlsx(
         "Razón Social": r.nombreContraparte,
         "Código Cuenta Contable": puc.cuentaIva,
         "Nombre Cuenta": puc.nombreIva,
-        "Centro Costo": "01",
+        "Centro Costo": cc,
         "Documento Referencia": docRef,
-        "Valor Débito": iva,
-        "Valor Crédito": 0,
-        "Base Impuesto": net,
-        "Detalle / Observación": `IVA Descontable Factura ${docRef}`,
+        "Valor Débito": isNC ? 0 : iva,
+        "Valor Crédito": isNC ? iva : 0,
+        "Base Impuesto": baseImpuestos,
+        "Detalle / Observación": `IVA Descontable ${docRef}`,
       });
     }
 
-    // 3. Registro Crédito: Pasivo / Cuenta por Pagar a Proveedor
+    // 3. ReteFuente
+    if (reteFuente > 0 && puc.cuentaReteFuente) {
+      data.push({
+        "Tipo Documento": tipoDoc,
+        "Prefijo": prefijo,
+        "Número Documento": folio,
+        "Fecha (AAAA-MM-DD)": docDate,
+        "Identificación Tercero": cleanNit,
+        "Razón Social": r.nombreContraparte,
+        "Código Cuenta Contable": puc.cuentaReteFuente,
+        "Nombre Cuenta": puc.nombreReteFuente || "Retención en la Fuente",
+        "Centro Costo": cc,
+        "Documento Referencia": docRef,
+        "Valor Débito": 0,
+        "Valor Crédito": reteFuente,
+        "Base Impuesto": baseImpuestos,
+        "Detalle / Observación": `ReteFuente (${((puc.tarifaReteFuente || 0) * 100).toFixed(1)}%) ${docRef}`,
+      });
+    }
+
+    // 4. ReteICA
+    if (reteIca > 0 && puc.cuentaReteIca) {
+      data.push({
+        "Tipo Documento": tipoDoc,
+        "Prefijo": prefijo,
+        "Número Documento": folio,
+        "Fecha (AAAA-MM-DD)": docDate,
+        "Identificación Tercero": cleanNit,
+        "Razón Social": r.nombreContraparte,
+        "Código Cuenta Contable": puc.cuentaReteIca,
+        "Nombre Cuenta": puc.nombreReteIca || "ReteICA por Pagar",
+        "Centro Costo": cc,
+        "Documento Referencia": docRef,
+        "Valor Débito": 0,
+        "Valor Crédito": reteIca,
+        "Base Impuesto": baseImpuestos,
+        "Detalle / Observación": `ReteICA ${docRef}`,
+      });
+    }
+
+    // 5. Cuenta por Pagar a Proveedor
     data.push({
-      "Tipo Documento": "FC",
+      "Tipo Documento": tipoDoc,
       "Prefijo": prefijo,
       "Número Documento": folio,
       "Fecha (AAAA-MM-DD)": docDate,
@@ -78,33 +134,31 @@ export function exportWorldOfficeTemplateXlsx(
       "Razón Social": r.nombreContraparte,
       "Código Cuenta Contable": puc.cuentaPasivo,
       "Nombre Cuenta": puc.nombrePasivo,
-      "Centro Costo": "01",
+      "Centro Costo": cc,
       "Documento Referencia": docRef,
-      "Valor Débito": 0,
-      "Valor Crédito": total,
+      "Valor Débito": isNC ? netoPagar : 0,
+      "Valor Crédito": isNC ? 0 : netoPagar,
       "Base Impuesto": 0,
-      "Detalle / Observación": `Pasivo Proveedor Factura ${docRef}`,
+      "Detalle / Observación": `${isNC ? "Disminución Pasivo NC" : "Pasivo Proveedor Factura"} ${docRef}`,
     });
   });
 
   const ws = XLSX.utils.json_to_sheet(data);
-
-  // Anchos de columna optimizados
   ws["!cols"] = [
-    { wch: 16 }, // Tipo Documento
-    { wch: 12 }, // Prefijo
-    { wch: 18 }, // Número Documento
-    { wch: 16 }, // Fecha
-    { wch: 20 }, // Identificación Tercero
-    { wch: 42 }, // Razón Social
-    { wch: 22 }, // Código Cuenta Contable
-    { wch: 38 }, // Nombre Cuenta
-    { wch: 14 }, // Centro Costo
-    { wch: 22 }, // Documento Referencia
-    { wch: 16 }, // Valor Débito
-    { wch: 16 }, // Valor Crédito
-    { wch: 16 }, // Base Impuesto
-    { wch: 42 }, // Detalle / Observación
+    { wch: 16 },
+    { wch: 12 },
+    { wch: 18 },
+    { wch: 16 },
+    { wch: 20 },
+    { wch: 42 },
+    { wch: 22 },
+    { wch: 38 },
+    { wch: 14 },
+    { wch: 22 },
+    { wch: 16 },
+    { wch: 16 },
+    { wch: 16 },
+    { wch: 42 },
   ];
 
   const wb = XLSX.utils.book_new();
@@ -112,7 +166,6 @@ export function exportWorldOfficeTemplateXlsx(
 
   const cleanEmpresaNit = (company.nit || "EMPRESA").replace(/\D/g, "");
   const cleanPeriod = (periodLabel || "PERIODO").replace(/[\s\-_/]/g, "_");
-  const filename = `Plantilla_WorldOffice_Compras_${cleanEmpresaNit}_${cleanPeriod}.xlsx`;
-
-  XLSX.writeFile(wb, filename);
+  XLSX.writeFile(wb, `Plantilla_WorldOffice_Compras_${cleanEmpresaNit}_${cleanPeriod}.xlsx`);
+  return pendingRows.length;
 }

@@ -67,10 +67,20 @@ export function getScopedStorageKey(userKey?: string): string {
   return `conciliacion_dian_history_${clean}`;
 }
 
+function getActiveAuthToken(): string | undefined {
+  if (typeof window === "undefined") return undefined;
+  try {
+    return getStoredSession()?.token || undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 /**
  * Obtiene las entradas guardadas localmente para el usuario activo.
  * Si el usuario no tiene entradas aún pero existen sesiones previas en el almacén
- * legado global, las migra de forma transparente a su cuenta.
+ * legado global, las migra una única vez a su cuenta y limpia el origen para evitar
+ * filtración a cuentas posteriores en equipos compartidos.
  */
 export function getHistoryEntries(userKey?: string): HistoryEntry[] {
   if (typeof window === "undefined") return [];
@@ -91,11 +101,12 @@ export function getHistoryEntries(userKey?: string): HistoryEntry[] {
       const legacyParsed = JSON.parse(legacyRaw);
       if (Array.isArray(legacyParsed) && legacyParsed.length > 0) {
         localStorage.setItem(key, legacyRaw);
+        localStorage.removeItem(LEGACY_STORAGE_KEY);
         return legacyParsed;
       }
     }
 
-    // Si sigue vacía y el usuario no es 'invitado', verificar si hay sesiones hechas como 'invitado' en esta máquina
+    // Si sigue vacía y el usuario no es 'invitado', migrar sesiones hechas como 'invitado' y limpiarlas
     const activeKey = userKey || getActiveUserKey();
     if (activeKey !== "invitado") {
       const invitadoKey = getScopedStorageKey("invitado");
@@ -104,6 +115,7 @@ export function getHistoryEntries(userKey?: string): HistoryEntry[] {
         const invitadoParsed = JSON.parse(invitadoRaw);
         if (Array.isArray(invitadoParsed) && invitadoParsed.length > 0) {
           localStorage.setItem(key, invitadoRaw);
+          localStorage.removeItem(invitadoKey);
           return invitadoParsed;
         }
       }
@@ -138,7 +150,9 @@ export async function getCloudStatus(userKey?: string): Promise<{
         hasDatabaseUrl: false,
       };
     }
-    const res = await srv.getCloudStatusServerFn({ data: { userId: activeUser } });
+    const res = await srv.getCloudStatusServerFn({
+      data: { userId: activeUser, authToken: getActiveAuthToken() },
+    });
     return res;
   } catch (err: any) {
     return {
@@ -169,7 +183,10 @@ export async function syncUserHistoryWithCloud(userKey?: string): Promise<Histor
     const srv = await getHistoryServer();
     if (!srv) return localEntries;
 
-    const cloudEntries = await srv.getUserHistoryServerFn({ data: { userId: activeUser } });
+    const authToken = getActiveAuthToken();
+    const cloudEntries = await srv.getUserHistoryServerFn({
+      data: { userId: activeUser, authToken },
+    });
 
     if (!Array.isArray(cloudEntries)) {
       return localEntries;
@@ -207,6 +224,7 @@ export async function syncUserHistoryWithCloud(userKey?: string): Promise<Histor
             data: {
               userId: activeUser,
               userEmail: activeUser.includes("@") ? activeUser : undefined,
+              authToken,
               entry,
             },
           })
@@ -237,7 +255,8 @@ export function saveHistoryEntry(
 
   try {
     const current = getHistoryEntries(activeUser);
-    const id = `${result.company.nit || "EMP"}_${result.periodLabel || "PER"}_${Date.now()}`;
+    const userSlug = activeUser.replace(/[^a-z0-9]/g, "").slice(0, 12) || "usr";
+    const id = `${userSlug}_${result.company.nit || "EMP"}_${result.periodLabel || "PER"}_${Date.now()}`;
     const newEntry: HistoryEntry = {
       id,
       timestamp: Date.now(),
@@ -259,12 +278,14 @@ export function saveHistoryEntry(
 
     // Sincronizar en la nube en segundo plano (fire-and-forget seguro)
     if (typeof window !== "undefined" && !(globalThis as any).__TEST_ENV__) {
+      const authToken = getActiveAuthToken();
       getHistoryServer().then((srv) => {
         srv
           ?.saveUserHistoryServerFn({
             data: {
               userId: activeUser,
               userEmail: activeUser.includes("@") ? activeUser : undefined,
+              authToken,
               entry: newEntry,
             },
           })
@@ -296,10 +317,11 @@ export function deleteHistoryEntry(id: string, userKey?: string): HistoryEntry[]
 
     // Eliminar de la nube en segundo plano
     if (typeof window !== "undefined" && !(globalThis as any).__TEST_ENV__) {
+      const authToken = getActiveAuthToken();
       getHistoryServer().then((srv) => {
         srv
           ?.deleteUserHistoryServerFn({
-            data: { id, userId: activeUser },
+            data: { id, userId: activeUser, authToken },
           })
           .catch((err) => {
             console.warn("[history-store] Falló eliminación asíncrona en la nube:", err);
@@ -325,10 +347,11 @@ export function clearAllHistory(userKey?: string): void {
     localStorage.removeItem(key);
 
     if (typeof window !== "undefined" && !(globalThis as any).__TEST_ENV__) {
+      const authToken = getActiveAuthToken();
       getHistoryServer().then((srv) => {
         srv
           ?.clearUserHistoryServerFn({
-            data: { userId: activeUser },
+            data: { userId: activeUser, authToken },
           })
           .catch((err) => {
             console.warn("[history-store] Falló vaciado en la nube:", err);
@@ -415,6 +438,7 @@ export function importHistoryJson(
 
     // Sincronizar importados en la nube
     if (typeof window !== "undefined" && !(globalThis as any).__TEST_ENV__) {
+      const authToken = getActiveAuthToken();
       getHistoryServer().then((srv) => {
         if (!srv) return;
         Promise.allSettled(
@@ -423,6 +447,7 @@ export function importHistoryJson(
               data: {
                 userId: activeUser,
                 userEmail: activeUser.includes("@") ? activeUser : undefined,
+                authToken,
                 entry,
               },
             })

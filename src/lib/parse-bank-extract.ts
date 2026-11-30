@@ -9,6 +9,13 @@ export type BankId =
   | "banistmo"
   | "bancolombia"
   | "davivienda"
+  | "banco_bogota"
+  | "bbva"
+  | "occidente"
+  | "av_villas"
+  | "colpatria"
+  | "itau"
+  | "nequi"
   | "generico";
 
 export interface BankSubAccount {
@@ -71,6 +78,9 @@ function cleanMoneyNumber(raw: unknown): number {
   } else if (s.startsWith("-")) {
     isNegative = true;
     s = s.slice(1).trim();
+  } else if (s.endsWith("-") && s.length > 1 && /\d/.test(s)) {
+    isNegative = true;
+    s = s.slice(0, -1).trim();
   }
 
   s = s.replace(/[$€COPcopUSD]/g, "").trim();
@@ -151,6 +161,12 @@ function normalizeDate(dStr: unknown, fallbackYear = "2026"): string {
   const s = String(dStr || "").trim();
   if (!s) return "";
 
+  // Formato compacto Bancolombia / ACH YYYYMMDD (ej. 20261015)
+  const mCompact = s.match(/^(20\d{2})(0[1-9]|1[0-2])(0[1-9]|[12]\d|3[01])$/);
+  if (mCompact) {
+    return `${mCompact[1]}-${mCompact[2]}-${mCompact[3]}`;
+  }
+
   // Serial numérico de Excel como string
   if (/^\d{5}$/.test(s)) {
     const num = Number(s);
@@ -185,13 +201,20 @@ function normalizeDate(dStr: unknown, fallbackYear = "2026"): string {
     return `${yr}-${month}-${day}`;
   }
 
-  // Formato MMM DD (ej. AGO 04)
+  // Formato MMM DD (ej. AGO 04) o DD MMM (ej. 04 AGO)
   const mMmmDd = s.match(/^([A-Za-z]{3})\s+(\d{1,2})$/);
   if (mMmmDd) {
     const mCode = mMmmDd[1].toUpperCase().slice(0, 3);
     const month = MONTH_MAP[mCode] || "01";
     const day = mMmmDd[2].padStart(2, "0");
     return `${fallbackYear}-${month}-${day}`;
+  }
+  const mDdMmm = s.match(/^(\d{1,2})\s+([A-Za-z]{3})$/);
+  if (mDdMmm) {
+    const day = mDdMmm[1].padStart(2, "0");
+    const mCode = mDdMmm[2].toUpperCase().slice(0, 3);
+    const month = MONTH_MAP[mCode];
+    if (month) return `${fallbackYear}-${month}-${day}`;
   }
 
   return s;
@@ -990,22 +1013,50 @@ function parseGenericPdf(pages: string[]): ParsedBankExtractResult {
   } else if (/davivienda/i.test(fullText)) {
     bancoNombre = "Banco Davivienda S.A.";
     bancoId = "davivienda";
+  } else if (/banco\s+de\s+bogot[aá]/i.test(fullText)) {
+    bancoNombre = "Banco de Bogotá S.A.";
+    bancoId = "banco_bogota";
+  } else if (/\bbbva\b/i.test(fullText)) {
+    bancoNombre = "BBVA Colombia S.A.";
+    bancoId = "bbva";
+  } else if (/banco\s+de\s+occidente/i.test(fullText)) {
+    bancoNombre = "Banco de Occidente S.A.";
+    bancoId = "occidente";
+  } else if (/av\s*villas/i.test(fullText)) {
+    bancoNombre = "Banco AV Villas S.A.";
+    bancoId = "av_villas";
+  } else if (/colpatria|scotiabank/i.test(fullText)) {
+    bancoNombre = "Scotiabank Colpatria S.A.";
+    bancoId = "colpatria";
+  } else if (/\bita[uú]\b/i.test(fullText)) {
+    bancoNombre = "Banco Itaú Colombia S.A.";
+    bancoId = "itau";
+  } else if (/\bnequi\b/i.test(fullText)) {
+    bancoNombre = "Nequi";
+    bancoId = "nequi";
   } else if (/(?:banco\s*)?caja\s*social|bcsc/i.test(fullText)) {
     bancoNombre = "Banco Caja Social (BCSC)";
     bancoId = "banco_caja_social";
   }
 
-  const ctaMatch = fullText.match(/(?:Cuenta|No\.?\s*Cuenta|No\.?\s*de\s*Cuenta)\s*[:.]?\s*([0-9*#-]{7,25})/i);
+  const ctaMatch = fullText.match(/(?:Cuenta|No\.?\s*Cuenta|No\.?\s*de\s*Cuenta|Producto)\s*(?:Corriente|de\s*Ahorros|Ahorros)?\s*[:.]?\s*([0-9*#-]{7,25})/i);
   const numeroCuenta = ctaMatch ? ctaMatch[1] : "";
 
-  const saldoIniMatch = fullText.match(/(?:Saldo\s*(?:Anterior|Inicial)|Balance\s*Inicial)\s*[:.]?\s*([\d,.]+)/i);
+  const periodoMatch =
+    fullText.match(/(?:DESDE|PERIODO)\s*[:.]?\s*(\d{4}[/-]\d{2}[/-]\d{2}\s*(?:HASTA|AL|-)\s*\d{4}[/-]\d{2}[/-]\d{2})/i) ||
+    fullText.match(/(?:Periodo|Per[ií]odo)\s*[:.]?\s*([^\n\r]{6,45})/i);
+  const periodo = periodoMatch ? periodoMatch[1].trim() : "";
+
+  const saldoIniMatch = fullText.match(/(?:Saldo\s*(?:Anterior|Inicial)|Balance\s*Inicial)\s*[:.$]?\s*([-\d,.]+)/i);
   const saldoInicial = saldoIniMatch ? cleanMoneyNumber(saldoIniMatch[1]) : 0;
 
-  const saldoFinMatch = fullText.match(/(?:Nuevo\s*Saldo|Saldo\s*Final|Balance\s*Final)\s*[:.]?\s*([\d,.]+)/i);
+  const saldoFinMatch = fullText.match(/(?:Nuevo\s*Saldo|Saldo\s*(?:Final|Actual)|Balance\s*Final)\s*[:.$]?\s*([-\d,.]+)/i);
   const saldoFinal = saldoFinMatch ? cleanMoneyNumber(saldoFinMatch[1]) : 0;
 
   const items: BankExtractItem[] = [];
-  const currentYear = String(new Date().getFullYear());
+  const yrFromText = (periodo || fullText).match(/\b(20\d{2})\b/);
+  const currentYear = yrFromText ? yrFromText[1] : String(new Date().getFullYear());
+  let runningSaldo: number | undefined = saldoIniMatch ? saldoInicial : undefined;
 
   for (const page of pages) {
     const lines = page.split("\n").map((l) => l.trim()).filter(Boolean);
@@ -1046,15 +1097,30 @@ function parseGenericPdf(pages: string[]): ParsedBankExtractResult {
             credito = Math.abs(val2);
             saldo = val3;
           } else if (amounts.length === 2) {
-            // Formato típico colombiano: Valor de la transacción y Saldo acumulado
-            const isRetiro =
-              val1 < 0 ||
-              /retiro|d[eé]bito|gmf|4x1000|comisi[oó]n|pago|egreso|salida|compra|cargo|descuento|ch-/i.test(desc);
-
-            if (isRetiro) {
-              debito = Math.abs(val1);
+            // Formato típico colombiano (Bancolombia, Davivienda, Bogotá, BBVA): Valor transacción y Saldo acumulado
+            const absVal1 = Math.abs(val1);
+            if (val1 < 0) {
+              debito = absVal1;
+            } else if (
+              runningSaldo !== undefined &&
+              Math.abs(runningSaldo + absVal1 - val2) <= 1.5 &&
+              Math.abs(runningSaldo - absVal1 - val2) > 1.5
+            ) {
+              credito = absVal1;
+            } else if (
+              runningSaldo !== undefined &&
+              Math.abs(runningSaldo - absVal1 - val2) <= 1.5 &&
+              Math.abs(runningSaldo + absVal1 - val2) > 1.5
+            ) {
+              debito = absVal1;
             } else {
-              credito = Math.abs(val1);
+              const isRetiro =
+                /retiro|d[eé]bito|gmf|4x1000|comisi[oó]n|pago|egreso|salida|compra|cargo|descuento|cuota\s*manejo|iva\s*comis|impuesto|ch-/i.test(desc);
+              if (isRetiro) {
+                debito = absVal1;
+              } else {
+                credito = absVal1;
+              }
             }
             saldo = val2;
           } else {
@@ -1071,6 +1137,7 @@ function parseGenericPdf(pages: string[]): ParsedBankExtractResult {
           }
 
           if (debito > 0 || credito > 0) {
+            if (saldo !== undefined) runningSaldo = saldo;
             items.push({
               id: `gen_${items.length + 1}`,
               fecha: f,
@@ -1116,7 +1183,7 @@ function parseGenericPdf(pages: string[]): ParsedBankExtractResult {
     bancoId,
     bancoNombre,
     numeroCuenta,
-    periodo: "",
+    periodo,
     saldoInicial: resolvedSaldoInicial,
     saldoFinal: resolvedSaldoFinal,
     totalDebitos,
@@ -1335,13 +1402,52 @@ export function parseExcelBankExtract(data: ArrayBuffer | Uint8Array | string): 
   const totalDebitos = items.reduce((acc, it) => acc + it.debito, 0);
   const totalCreditos = items.reduce((acc, it) => acc + it.credito, 0);
 
+  // Detectar entidad financiera y saldo inicial en las primeras filas de metadatos del Excel/CSV
+  const metaText = rawRows
+    .slice(0, Math.max(headerIdx, 8))
+    .map((r) => (r || []).join(" "))
+    .join("\n");
+  let bancoId: BankId = "generico";
+  let bancoNombre = "Extracto Bancario (Excel/CSV)";
+  if (/bancolombia/i.test(metaText)) {
+    bancoId = "bancolombia";
+    bancoNombre = "Bancolombia S.A.";
+  } else if (/davivienda/i.test(metaText)) {
+    bancoId = "davivienda";
+    bancoNombre = "Banco Davivienda S.A.";
+  } else if (/banco\s+de\s+bogot[aá]/i.test(metaText)) {
+    bancoId = "banco_bogota";
+    bancoNombre = "Banco de Bogotá S.A.";
+  } else if (/\bbbva\b/i.test(metaText)) {
+    bancoId = "bbva";
+    bancoNombre = "BBVA Colombia S.A.";
+  } else if (/occidente/i.test(metaText)) {
+    bancoId = "occidente";
+    bancoNombre = "Banco de Occidente S.A.";
+  } else if (/caja\s*social|bcsc/i.test(metaText)) {
+    bancoId = "banco_caja_social";
+    bancoNombre = "Banco Caja Social (BCSC)";
+  } else if (/\bnequi\b/i.test(metaText)) {
+    bancoId = "nequi";
+    bancoNombre = "Nequi";
+  }
+
+  const saldoFinalFromItems =
+    items.length > 0 && items[items.length - 1].saldo !== undefined
+      ? items[items.length - 1].saldo!
+      : undefined;
+  const saldoInicialFromFirstItem =
+    items.length > 0 && items[0].saldo !== undefined
+      ? Number((items[0].saldo! - items[0].credito + items[0].debito).toFixed(2))
+      : 0;
+
   return {
-    bancoId: "generico",
-    bancoNombre: "Extracto Bancario (Excel/CSV)",
+    bancoId,
+    bancoNombre,
     numeroCuenta: "",
     periodo: "",
-    saldoInicial: 0,
-    saldoFinal: totalCreditos - totalDebitos,
+    saldoInicial: saldoInicialFromFirstItem,
+    saldoFinal: saldoFinalFromItems ?? Number((saldoInicialFromFirstItem + totalCreditos - totalDebitos).toFixed(2)),
     totalDebitos,
     totalCreditos,
     items,

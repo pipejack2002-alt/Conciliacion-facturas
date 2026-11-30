@@ -8,13 +8,13 @@ function cellStr(v: unknown): string {
   return String(v).trim();
 }
 
-function cellNum(v: unknown): number {
+export function cellNum(v: unknown): number {
   if (v == null || v === "") return 0;
   if (typeof v === "number") return Number.isFinite(v) ? v : 0;
   let s = String(v).trim().replace(/\s/g, "");
   if (!s) return 0;
 
-  // Manejar negativos con paréntesis: (1234.56) -> -1234.56
+  // Manejar negativos con paréntesis: (1234.56) -> -1234.56 o guión al final: 1234.56-
   let isNegative = false;
   if (s.startsWith("(") && s.endsWith(")")) {
     isNegative = true;
@@ -22,10 +22,14 @@ function cellNum(v: unknown): number {
   } else if (s.startsWith("-")) {
     isNegative = true;
     s = s.slice(1).trim();
+  } else if (s.endsWith("-") && /\d/.test(s)) {
+    isNegative = true;
+    s = s.slice(0, -1).trim();
   }
 
   // Quitar símbolos de moneda
-  s = s.replace(/[$€COPcop]/g, "").trim();
+  s = s.replace(/[$€COPcopUSDusd]/g, "").trim();
+  s = s.replace(/\.+/g, ".").replace(/,+/g, ",");
 
   // Detección inteligente de separador de miles vs decimal
   const hasDot = s.includes(".");
@@ -33,18 +37,37 @@ function cellNum(v: unknown): number {
 
   if (hasDot && hasComma) {
     if (s.lastIndexOf(",") > s.lastIndexOf(".")) {
-      // Formato latino/europeo: 1.234.567,89
+      // Formato latino/colombiano: 1.234.567,89
       s = s.replace(/\./g, "").replace(",", ".");
     } else {
       // Formato anglosajón: 1,234,567.89
       s = s.replace(/,/g, "");
     }
+  } else if (hasDot && !hasComma) {
+    const parts = s.split(".");
+    if (parts.length > 2) {
+      const last = parts[parts.length - 1];
+      const midAreThousands = parts.slice(1, -1).every((p) => p.length === 3);
+      if (last.length === 2 && midAreThousands && parts[0].length <= 3) {
+        s = `${parts.slice(0, -1).join("")}.${last}`;
+      } else {
+        // 1.500.000 -> 1500000 (separadores de miles en texto colombiano)
+        s = s.replace(/\./g, "");
+      }
+    } else if (parts[1] && parts[1].length === 3 && parts[0].length >= 1 && parts[0].length <= 3) {
+      // 500.000 o 18.000 -> 500000 o 18000 (separador de miles único en COP)
+      s = s.replace(/\./g, "");
+    }
   } else if (hasComma && !hasDot) {
-    // Solo comas: si tiene exactamente 3 dígitos al final (ej. 1,000 o 25,000) podría ser miles, pero comúnmente 12,50
-    // Si tiene más de una coma o coma seguida de 2 decimales
     const parts = s.split(",");
     if (parts.length > 2) {
-      s = s.replace(/,/g, "");
+      const last = parts[parts.length - 1];
+      const midAreThousands = parts.slice(1, -1).every((p) => p.length === 3);
+      if (last.length === 2 && midAreThousands && parts[0].length <= 3) {
+        s = `${parts.slice(0, -1).join("")}.${last}`;
+      } else {
+        s = s.replace(/,/g, "");
+      }
     } else if (parts[1] && parts[1].length <= 2) {
       s = s.replace(",", ".");
     } else if (parts[1] && parts[1].length === 3 && parts[0].length <= 3) {
@@ -131,6 +154,21 @@ function col(map: Map<string, number>, aliases: string[]): number | undefined {
 
 export async function readWorkbook(file: File): Promise<XLSX.WorkBook> {
   const buf = await file.arrayBuffer();
+  const isCsv = /\.csv$/i.test(file.name || "") || file.type === "text/csv";
+  if (isCsv) {
+    try {
+      const text = new TextDecoder("utf-8").decode(buf);
+      const firstLines = text.split(/\r?\n/).slice(0, 5).join("\n");
+      const semicolons = (firstLines.match(/;/g) || []).length;
+      const commas = (firstLines.match(/,/g) || []).length;
+      if (semicolons > commas) {
+        return XLSX.read(text, { type: "string", FS: ";", cellDates: true });
+      }
+      return XLSX.read(text, { type: "string", cellDates: true });
+    } catch {
+      // Fallback estándar binario
+    }
+  }
   return XLSX.read(buf, { type: "array", cellDates: true });
 }
 
@@ -214,10 +252,12 @@ export function extractDianDocsFromRows(rows: (string | number | Date | null)[][
   const iNr = col(map, ["nit receptor"]);
   const iNomr = col(map, ["nombre receptor"]);
   const iIva = col(map, ["iva"]);
+  const iInc = col(map, ["inc", "impoconsumo", "impuesto al consumo", "icui", "bolsas"]);
   const iTot = col(map, ["total"]);
   const iEst = col(map, ["estado"]);
   const iGr = col(map, ["grupo"]);
   const iFp = col(map, ["forma de pago", "forma pago", "metodo de pago", "metodo pago", "medio de pago"]);
+  const iDocRef = col(map, ["documento referencia", "doc referencia", "prefijo y folio referencia", "factura asociada"]);
 
   const out: DianDoc[] = [];
   for (let r = headerIndex + 1; r < rows.length; r++) {
@@ -237,10 +277,12 @@ export function extractDianDocsFromRows(rows: (string | number | Date | null)[][
       nitReceptor: iNr != null ? cellStr(row[iNr]) : "",
       nombreReceptor: iNomr != null ? cellStr(row[iNomr]) : "",
       iva: iIva != null ? cellNum(row[iIva]) : 0,
+      inc: iInc != null ? cellNum(row[iInc]) : 0,
       total: iTot != null ? cellNum(row[iTot]) : 0,
       estadoDian: iEst != null ? cellStr(row[iEst]) : "",
       grupo: iGr != null ? cellStr(row[iGr]) : "",
       formaPago: iFp != null ? cellStr(row[iFp]) : "",
+      docReferencia: iDocRef != null ? cellStr(row[iDocRef]) : "",
     });
   }
   return out;
@@ -349,6 +391,33 @@ export function parseRowsToMov(
   const iCred = mapping.credito;
   const iObs = mapping.observacion;
 
+  // Soporte multimarca: detectar columna de Tipo Documento separada (World Office, Siesa, ContaPyme, Novasoft)
+  // y columna de Valor único con signo (Odoo, SAP, CSVs personalizados) cuando no hay Débito/Crédito separados
+  const headerCellsNorm = (rows[headerIdx] || []).map((c) => normHeader(cellStr(c)));
+  const iTipoDocSplit = headerCellsNorm.findIndex(
+    (h, idx) =>
+      idx !== iComp &&
+      (h === "tipo documento" ||
+        h === "tipo de documento" ||
+        h === "tipo comprobante" ||
+        h === "tipo de comprobante" ||
+        h === "tip_doc" ||
+        h === "tipo mov" ||
+        h === "tipo"),
+  );
+  const iSingleValor =
+    iDeb == null && iCred == null
+      ? headerCellsNorm.findIndex(
+          (h) =>
+            h === "valor" ||
+            h === "monto" ||
+            h === "importe" ||
+            h === "neto" ||
+            h === "saldo mov." ||
+            h === "valor neto",
+        )
+      : -1;
+
   const out: MovLine[] = [];
   for (let r = headerIdx + 1; r < rows.length; r++) {
     const row = rows[r];
@@ -359,10 +428,25 @@ export function parseRowsToMov(
     if (first.toLowerCase().startsWith("total") || first.toLowerCase().startsWith("resumen")) continue;
 
     const cuenta = iCta != null ? cellStr(row[iCta]) : "";
-    const debito = iDeb != null ? cellNum(row[iDeb]) : 0;
-    const credito = iCred != null ? cellNum(row[iCred]) : 0;
+    let debito = iDeb != null ? cellNum(row[iDeb]) : 0;
+    let credito = iCred != null ? cellNum(row[iCred]) : 0;
+    if (iDeb == null && iCred == null && iSingleValor >= 0) {
+      const signed = cellNum(row[iSingleValor]);
+      if (signed >= 0) debito = signed;
+      else credito = Math.abs(signed);
+    }
 
-    const comprobante = iComp != null ? cellStr(row[iComp]).trim() : "";
+    let comprobante = iComp != null ? cellStr(row[iComp]).trim() : "";
+    if (iTipoDocSplit >= 0) {
+      const tipoPrefix = cellStr(row[iTipoDocSplit]).trim();
+      if (tipoPrefix && /^[A-Za-z]{1,6}$/.test(tipoPrefix)) {
+        if (!comprobante) {
+          comprobante = tipoPrefix;
+        } else if (/^\d+$/.test(comprobante)) {
+          comprobante = `${tipoPrefix}-${comprobante}`;
+        }
+      }
+    }
     const fecha = iFecha != null ? cellDate(row[iFecha]) : "";
 
     // Si no tiene cuenta y no tiene valores contables, es una fila vacía o de adorno

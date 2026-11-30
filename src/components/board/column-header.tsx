@@ -21,7 +21,9 @@ export function ColumnHeader({
   const toggleSort = useConciliacion((s) => s.toggleSort);
   const columnFilters = useConciliacion((s) => s.columnFilters);
   const [open, setOpen] = useState(false);
+  const [popoverPos, setPopoverPos] = useState<{ top: number; left: number } | null>(null);
   const popoverRef = useRef<HTMLDivElement>(null);
+  const triggerRef = useRef<HTMLButtonElement>(null);
 
   const isSorted = sort === columnKey || (columnKey === "dian" && sort === "monto");
 
@@ -37,21 +39,40 @@ export function ColumnHeader({
 
   useEffect(() => {
     if (!open) return;
+    function updatePos() {
+      const rect = triggerRef.current?.getBoundingClientRect();
+      if (!rect) return;
+      const popoverWidth = 280;
+      const rawLeft = align === "right" ? rect.right - popoverWidth : rect.left - 8;
+      const clampedLeft = Math.max(8, Math.min(rawLeft, window.innerWidth - popoverWidth - 8));
+      setPopoverPos({ top: rect.bottom + 6, left: clampedLeft });
+    }
+    updatePos();
     function handleClickOutside(e: MouseEvent) {
-      if (popoverRef.current && !popoverRef.current.contains(e.target as Node)) {
+      const target = e.target as Node;
+      if (
+        popoverRef.current &&
+        !popoverRef.current.contains(target) &&
+        triggerRef.current &&
+        !triggerRef.current.contains(target)
+      ) {
         setOpen(false);
       }
     }
     function handleEsc(e: KeyboardEvent) {
       if (e.key === "Escape") setOpen(false);
     }
+    window.addEventListener("scroll", updatePos, true);
+    window.addEventListener("resize", updatePos);
     document.addEventListener("mousedown", handleClickOutside);
     document.addEventListener("keydown", handleEsc);
     return () => {
+      window.removeEventListener("scroll", updatePos, true);
+      window.removeEventListener("resize", updatePos);
       document.removeEventListener("mousedown", handleClickOutside);
       document.removeEventListener("keydown", handleEsc);
     };
-  }, [open]);
+  }, [open, align]);
 
   return (
     <th
@@ -98,6 +119,7 @@ export function ColumnHeader({
 
         {renderFilter ? (
           <button
+            ref={triggerRef}
             type="button"
             onClick={(e) => {
               e.stopPropagation();
@@ -111,8 +133,8 @@ export function ColumnHeader({
             className={cn(
               "relative rounded p-1 transition-all cursor-pointer",
               hasFilterActive
-                ? "bg-teal text-bg-elevated shadow-xs ring-2 ring-teal/30"
-                : "text-ink-subtle/50 hover:bg-teal-soft hover:text-teal group-hover:opacity-100 opacity-60",
+                ? "bg-teal text-white shadow-xs ring-2 ring-teal/30"
+                : "text-ink-subtle/60 hover:bg-teal-soft hover:text-teal group-hover:opacity-100 opacity-70",
               open && "bg-teal-soft text-teal opacity-100",
             )}
           >
@@ -124,14 +146,12 @@ export function ColumnHeader({
         ) : null}
       </div>
 
-      {open && renderFilter ? (
+      {open && renderFilter && popoverPos ? (
         <div
           ref={popoverRef}
+          style={{ top: popoverPos.top, left: popoverPos.left }}
           onClick={(e) => e.stopPropagation()}
-          className={cn(
-            "absolute top-full mt-1.5 z-30 min-w-64 max-w-xs rounded-xl border border-line bg-bg-surface p-3.5 shadow-xl text-ink font-normal normal-case text-xs tracking-normal select-text animate-in fade-in-50 zoom-in-95 duration-150",
-            align === "right" ? "right-2" : "left-2",
-          )}
+          className="fixed z-50 w-72 max-w-[calc(100vw-16px)] rounded-xl border border-line bg-bg-surface p-3.5 shadow-2xl text-ink font-normal normal-case text-xs tracking-normal select-text animate-in fade-in-50 zoom-in-95 duration-150"
         >
           {renderFilter(() => setOpen(false))}
         </div>

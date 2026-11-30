@@ -16,8 +16,6 @@ import {
   ArrowDown,
   Scale,
   CheckCircle2,
-  ZoomIn,
-  ZoomOut,
 } from "lucide-react";
 import { formatMoneyExact, formatDate } from "@/lib/format";
 import type { BankConciliacionRow } from "@/lib/conciliar-bancos";
@@ -94,16 +92,6 @@ export const BankTable = memo(function BankTable({
   const [pageSize, setPageSize] = useState<number>(50);
   const [currentPage, setCurrentPage] = useState<number>(1);
   const [expandedRowId, setExpandedRowId] = useState<string | null>(null);
-  const [expandedDescIds, setExpandedDescIds] = useState<Set<string>>(new Set());
-
-  const toggleDesc = (id: string) => {
-    setExpandedDescIds((prev) => {
-      const next = new Set(prev);
-      if (next.has(id)) next.delete(id);
-      else next.add(id);
-      return next;
-    });
-  };
 
   // Filtrado de filas (pestañas + búsqueda debounced)
   const filteredRows = useMemo(() => {

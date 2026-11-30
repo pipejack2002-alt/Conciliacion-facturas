@@ -1079,7 +1079,6 @@ export function conciliarBancos(
 
     // 1. Prioridad: Coincidencia 1 a 1 exacta (tolerancia <= 0.05) con un registro de rendimientos en libros
     let bestMatchIdx: number | null = null;
-    let bestDiff = Infinity;
 
     for (let i = 0; i < cleanLibros.length; i++) {
       if (matchedLibroIndices.has(i)) continue;
@@ -1095,7 +1094,6 @@ export function conciliarBancos(
       const diff = Math.abs(montoBanco - l.debito);
       if (diff <= 0.05 && isBookYield) {
         bestMatchIdx = i;
-        bestDiff = diff;
         break;
       }
     }

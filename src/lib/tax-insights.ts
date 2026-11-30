@@ -6,12 +6,15 @@ export interface TaxInsight {
     | "redondeo"
     | "retefuente"
     | "iva"
+    | "impoconsumo"
     | "reteiva"
     | "reteica"
     | "posible_duplicado"
     | "trm_diferencia"
     | "comision_bancaria"
     | "riesgo_fiscal_radian"
+    | "radian_aceptado"
+    | "radian_reclamado"
     | "contado_exento";
   etiqueta: string;
   detalle: string;
@@ -172,7 +175,27 @@ export function getTaxInsight(row: ConciliacionRow): TaxInsight | null {
       };
     }
 
-    // 5. Exclusión de Facturas de CONTADO (Regla de Oro Tributaria)
+    // 5. Eventos RADIAN Reales detectados en Application response (030–034)
+    if (row.radianStatus === "reclamada") {
+      return {
+        tipo: "radian_reclamado",
+        etiqueta: "Factura Reclamada (031)",
+        detalle: `Esta factura registra un Reclamo formal (031) en RADIAN (${(row.eventosRadian || []).join(", ")}). NO debe causarse como costo deducible ni tomarse IVA descontable.`,
+        probabilidad: "alta",
+        montoEnRiesgo: row.totalDian,
+      };
+    }
+
+    if (row.radianStatus === "aceptada") {
+      return {
+        tipo: "radian_aceptado",
+        etiqueta: "RADIAN Completo (Deducible)",
+        detalle: `Factura a crédito con eventos RADIAN verificados (${(row.eventosRadian || []).join(" · ")}). Costo e IVA 100% soportados ante DIAN; solo falta causar en contabilidad.`,
+        probabilidad: "alta",
+      };
+    }
+
+    // 6. Exclusión de Facturas de CONTADO (Regla de Oro Tributaria)
     // Conforme al Art. 771-2 y Art. 616-1 del E.T. y Res. 000085 de la DIAN:
     // A las facturas de contado o pago inmediato NO se les exige la emisión de eventos RADIAN.
     if (isContado(row)) {
@@ -184,7 +207,17 @@ export function getTaxInsight(row: ConciliacionRow): TaxInsight | null {
       };
     }
 
-    // 6. Semáforo de Riesgo Fiscal DIAN (Art. 771-2 del Estatuto Tributario y Eventos RADIAN)
+    // 7. Semáforo de Riesgo Fiscal DIAN (Art. 771-2 del Estatuto Tributario y Eventos RADIAN)
+    if (row.radianStatus === "en_proceso" && row.eventosRadian?.length) {
+      return {
+        tipo: "riesgo_fiscal_radian",
+        etiqueta: `RADIAN Parcial (${row.eventosRadian.length}/3 acuses)`,
+        detalle: `Registra: ${row.eventosRadian.join(", ")}. Falta completar Recibo del bien/servicio (032) y Aceptación para asegurar deducibilidad plena (Art. 771-2 E.T.).`,
+        probabilidad: "alta",
+        montoEnRiesgo: row.totalDian,
+      };
+    }
+
     // Aplica EXCLUSIVAMENTE a facturas comerciales a CRÉDITO o con plazo pendientes sin acuses
     if (row.totalDian > 0 && (/factura/i.test(row.tipo) || /cr[eé]dito/i.test(row.alerta))) {
       return {
@@ -334,6 +367,18 @@ export function getTaxInsight(row: ConciliacionRow): TaxInsight | null {
       tarifa: "5%",
       etiqueta: "Causación sin IVA (5%)",
       detalle: `El valor registrado coincide con la base gravable con tarifa del 5% de IVA.`,
+      probabilidad: "alta",
+    };
+  }
+
+  // Impoconsumo (INC 8%)
+  const incReal = row.inc && row.inc > 0 ? row.inc : totalDian - totalDian / 1.08;
+  if (Math.abs(diff - incReal) <= 800 || (row.inc && Math.abs(totalSiigo - (totalDian - row.inc)) <= 800)) {
+    return {
+      tipo: "impoconsumo",
+      tarifa: "8%",
+      etiqueta: "Causación sin Impoconsumo (8%)",
+      detalle: `La diferencia (${formatMoney(diff)}) coincide con el Impuesto Nacional al Consumo (INC 8%). Recuerda que el INC es mayor valor del costo/gasto (Art. 512-1 E.T.).`,
       probabilidad: "alta",
     };
   }

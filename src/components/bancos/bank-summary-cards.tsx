@@ -21,6 +21,9 @@ interface BankSummaryCardsProps {
   saldoInputStr: string;
   onSaldoChange: (val: string) => void;
   onSaldoBlur: () => void;
+  saldoLibrosInputStr?: string;
+  onSaldoLibrosChange?: (val: string) => void;
+  onSaldoLibrosBlur?: () => void;
 }
 
 export const BankSummaryCards = memo(function BankSummaryCards({
@@ -30,6 +33,9 @@ export const BankSummaryCards = memo(function BankSummaryCards({
   saldoInputStr,
   onSaldoChange,
   onSaldoBlur,
+  saldoLibrosInputStr,
+  onSaldoLibrosChange,
+  onSaldoLibrosBlur,
 }: BankSummaryCardsProps) {
   const [metodoFormato, setMetodoFormato] = useState<"libros_a_banco" | "banco_a_libros" | "saldos_ajustados">("libros_a_banco");
 
@@ -391,10 +397,27 @@ export const BankSummaryCards = memo(function BankSummaryCards({
                 onChange={(e) => onSaldoChange(e.target.value)}
                 onBlur={onSaldoBlur}
                 placeholder="0,00"
-                className="w-32 rounded bg-transparent px-1 font-mono text-right text-xs font-bold text-ink focus:outline-teal focus:bg-bg-surface transition"
+                className="w-28 rounded bg-transparent px-1 font-mono text-right text-xs font-bold text-ink focus:outline-teal focus:bg-bg-surface transition"
                 title="Saldo inicial según extracto bancario"
               />
             </div>
+
+            {/* Saldo Inicial Libros independiente (para partidas conciliatorias del mes anterior) */}
+            {onSaldoLibrosChange && (
+              <div className="flex items-center gap-1.5 rounded-xl border border-line bg-bg-subtle/70 px-3 py-1 shadow-2xs">
+                <span className="text-ink-muted text-[11px] font-semibold whitespace-nowrap">Saldo Inicial Libros:</span>
+                <span className="font-mono text-xs font-bold text-teal">$</span>
+                <input
+                  type="text"
+                  value={saldoLibrosInputStr ?? saldoInputStr}
+                  onChange={(e) => onSaldoLibrosChange(e.target.value)}
+                  onBlur={onSaldoLibrosBlur}
+                  placeholder="0,00"
+                  className="w-28 rounded bg-transparent px-1 font-mono text-right text-xs font-bold text-ink focus:outline-teal focus:bg-bg-surface transition"
+                  title="Saldo inicial según libro auxiliar de bancos (edítelo si difiere del extracto por partidas del mes anterior)"
+                />
+              </div>
+            )}
           </div>
         </div>
 

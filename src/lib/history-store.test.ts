@@ -215,7 +215,7 @@ describe("Historial Multi-Usuario con Aislamiento y Sincronización", () => {
     assert.equal(savedInScoped[0].id, "LEGACY_1");
   });
 
-  test("debe migrar sesiones creadas como invitado al iniciar sesión por primera vez", () => {
+  test("debe migrar sesiones creadas como invitado al iniciar sesión por primera vez y no filtrarlas a un segundo usuario", () => {
     // Guardar una sesión en modo invitado
     saveHistoryEntry(mockResultCompanyA, "DIAN_INV.xlsx", "MOV_INV.xlsx", undefined, "invitado");
     assert.equal(getHistoryEntries("invitado").length, 1);
@@ -226,6 +226,10 @@ describe("Historial Multi-Usuario con Aislamiento y Sincronización", () => {
 
     assert.equal(entries.length, 1);
     assert.equal(entries[0].company.nombre, "EMPRESA ALFA S.A.S.");
+
+    // Un segundo contador en el mismo equipo NO debe heredar sesiones ajenas de invitado
+    const segundoContador = "otro_contador@firma.com";
+    assert.equal(getHistoryEntries(segundoContador).length, 0);
   });
 
   test("getCloudStatus debe responder con estructura de diagnóstico válida", async () => {

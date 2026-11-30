@@ -59,7 +59,7 @@ export function ConciliationProgress({ result, currentTab, onSelectTab }: Props)
 
         {/* Cifra de Efectividad */}
         <div className="flex items-baseline gap-2 self-start sm:self-auto">
-          <span className="text-2xl font-extrabold tracking-tight text-teal">
+          <span className="font-display text-2xl sm:text-3xl font-extrabold tracking-tight tabular-nums text-teal">
             {efectividadCompras}%
           </span>
           <span className="text-xs font-medium text-ink-muted">
@@ -162,12 +162,12 @@ export function ConciliationProgress({ result, currentTab, onSelectTab }: Props)
           onClick={() => onSelectTab("solo_siigo")}
           className={`group flex items-center justify-between rounded-lg border p-2.5 text-left transition-all ${
             currentTab === "solo_siigo"
-              ? "border-indigo-400 bg-indigo-50/60 shadow-xs ring-1 ring-indigo-300"
-              : "border-line bg-bg-surface hover:border-indigo-300 hover:bg-indigo-50/20"
+              ? "border-indigo-400 bg-indigo-50/70 dark:border-indigo-500/60 dark:bg-indigo-950/50 shadow-xs ring-1 ring-indigo-300/60 dark:ring-indigo-500/30"
+              : "border-line bg-bg-surface hover:border-indigo-300 dark:hover:border-indigo-500/50 hover:bg-indigo-50/30 dark:hover:bg-indigo-950/30"
           }`}
         >
           <div className="flex items-center gap-2">
-            <span className="flex size-2 rounded-full bg-indigo-500" />
+            <span className="flex size-2 rounded-full bg-indigo-500 dark:bg-indigo-400" />
             <div>
               <div className="text-[11px] font-semibold text-ink-muted group-hover:text-ink">
                 Solo Libros
@@ -177,7 +177,7 @@ export function ConciliationProgress({ result, currentTab, onSelectTab }: Props)
               </div>
             </div>
           </div>
-          <span className="text-[11px] font-medium text-indigo-600">
+          <span className="text-[11px] font-medium text-indigo-600 dark:text-indigo-300">
             Auxiliares
           </span>
         </button>

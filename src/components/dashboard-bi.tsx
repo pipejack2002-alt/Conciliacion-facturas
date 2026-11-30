@@ -12,11 +12,9 @@ import {
   AreaChart,
   Area,
   CartesianGrid,
-  Legend,
 } from "recharts";
 import {
   TrendingUp,
-  TrendingDown,
   PieChart as PieIcon,
   BarChart3,
   Building,
@@ -29,22 +27,14 @@ import {
   FileCheck,
   CheckCircle2,
   AlertTriangle,
-  Layers,
   ShieldCheck,
   Scale,
   ArrowUpRight,
   ArrowDownRight,
   Sparkles,
-  RefreshCw,
-  SlidersHorizontal,
-  ChevronRight,
-  Wallet,
-  BadgePercent,
-  CreditCard,
-  History,
 } from "lucide-react";
-import { formatMoney, formatMoneyExact, formatDate, formatPct } from "@/lib/format";
-import type { ConciliacionResult, MovLine, DianDoc } from "@/lib/types";
+import { formatMoney, formatDate } from "@/lib/format";
+import type { ConciliacionResult, MovLine } from "@/lib/types";
 import { useConciliacion } from "@/lib/store";
 import {
   conciliarBancos,

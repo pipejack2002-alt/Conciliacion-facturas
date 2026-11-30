@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, useRef } from "react";
+import { useEffect, useMemo, useState, useRef, lazy, Suspense } from "react";
 import {
   AlertTriangle,
   Building2,
@@ -29,13 +29,27 @@ import { exportAuditoriaXlsx } from "@/lib/export-excel";
 import { exportSiigoTemplateXlsx } from "@/lib/export-siigo";
 import { exportWorldOfficeTemplateXlsx } from "@/lib/export-worldoffice";
 import { exportHelisaTemplateXlsx } from "@/lib/export-helisa";
-import { HistoryModal } from "./history-modal";
-import { TaxSummaryModal } from "./tax-summary-modal";
-import { ExecutiveReportModal } from "./executive-report-modal";
-import { NominaAuditModal } from "./nomina-audit-modal";
-import { ActaConciliacionModal } from "./acta-conciliacion-modal";
-import { DianCufeUnlockerModal } from "./dian-cufe-unlocker-modal";
+import { exportExtraErpTemplateXlsx, type ExtraErpFormat } from "@/lib/export-multi-erp";
 import { getTaxInsight } from "@/lib/tax-insights";
+
+const HistoryModal = lazy(() =>
+  import("./history-modal").then((m) => ({ default: m.HistoryModal })),
+);
+const TaxSummaryModal = lazy(() =>
+  import("./tax-summary-modal").then((m) => ({ default: m.TaxSummaryModal })),
+);
+const ExecutiveReportModal = lazy(() =>
+  import("./executive-report-modal").then((m) => ({ default: m.ExecutiveReportModal })),
+);
+const NominaAuditModal = lazy(() =>
+  import("./nomina-audit-modal").then((m) => ({ default: m.NominaAuditModal })),
+);
+const ActaConciliacionModal = lazy(() =>
+  import("./acta-conciliacion-modal").then((m) => ({ default: m.ActaConciliacionModal })),
+);
+const DianCufeUnlockerModal = lazy(() =>
+  import("./dian-cufe-unlocker-modal").then((m) => ({ default: m.DianCufeUnlockerModal })),
+);
 import type { ConciliacionRow, EstadoConciliacion } from "@/lib/types";
 import { cn } from "@/lib/cn";
 import { KpiRow } from "./kpi-row";
@@ -372,6 +386,27 @@ export function ResultBoard() {
 
   if (!result) return null;
 
+  const handleExportErp = (
+    erp: "siigo" | "world_office" | "helisa" | ExtraErpFormat,
+    label: string,
+  ) => {
+    let count = 0;
+    if (erp === "siigo") {
+      count = exportSiigoTemplateXlsx(result.rows, result.company, result.periodLabel, mov);
+    } else if (erp === "world_office") {
+      count = exportWorldOfficeTemplateXlsx(result.rows, result.company, result.periodLabel, mov);
+    } else if (erp === "helisa") {
+      count = exportHelisaTemplateXlsx(result.rows, result.company, result.periodLabel, mov);
+    } else {
+      count = exportExtraErpTemplateXlsx(erp, result.rows, result.company, result.periodLabel, mov);
+    }
+    if (count === 0) {
+      flash("No hay facturas pendientes por causar en este período.");
+      return;
+    }
+    flash(`Plantilla de causación ${label} descargada (${count} ${count === 1 ? "documento" : "documentos"}).`);
+  };
+
   const sumaDian = filtered.reduce((s, r) => s + (r.estado === "solo_siigo" ? r.totalSiigo : r.totalDian), 0);
 
   return (
@@ -404,7 +439,7 @@ export function ResultBoard() {
           <button
             type="button"
             onClick={() => setShowActaModal(true)}
-            className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-teal/40 bg-teal/10 px-3 text-xs font-semibold text-teal hover:bg-teal hover:text-bg-elevated transition shadow-sm"
+            className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-teal/40 bg-teal/10 px-3 text-xs font-semibold text-teal hover:bg-teal hover:text-white transition shadow-sm cursor-pointer"
             title="Generar Acta formal de conciliación con firmas de Contador y Revisor Fiscal"
           >
             <Award className="size-3.5" />
@@ -498,37 +533,51 @@ export function ResultBoard() {
             </span>
             <button
               type="button"
-              onClick={() => {
-                exportSiigoTemplateXlsx(result.rows, result.company, result.periodLabel);
-                flash("Plantilla de causación para Siigo descargada con éxito");
-              }}
+              onClick={() => handleExportErp("siigo", "Siigo")}
               className="inline-flex h-7 items-center gap-1 rounded-md px-2 text-[11px] font-semibold text-teal hover:bg-bg-surface hover:text-teal-deep transition shadow-2xs cursor-pointer"
-              title="Exportar archivo de causación masiva para Siigo (P)"
+              title="Exportar archivo de causación masiva para Siigo Pyme (P / U)"
             >
               Siigo
             </button>
             <button
               type="button"
-              onClick={() => {
-                exportWorldOfficeTemplateXlsx(result.rows, result.company, result.periodLabel);
-                flash("Plantilla de causación para World Office descargada con éxito");
-              }}
+              onClick={() => handleExportErp("world_office", "World Office")}
               className="inline-flex h-7 items-center gap-1 rounded-md border-l border-teal/20 px-2 text-[11px] font-semibold text-teal hover:bg-bg-surface hover:text-teal-deep transition shadow-2xs cursor-pointer"
-              title="Exportar archivo de causación masiva para World Office (FC)"
+              title="Exportar archivo de causación masiva para World Office (FC / NCC)"
             >
               World Office
             </button>
             <button
               type="button"
-              onClick={() => {
-                exportHelisaTemplateXlsx(result.rows, result.company, result.periodLabel);
-                flash("Plantilla de causación para Helisa descargada con éxito");
-              }}
+              onClick={() => handleExportErp("helisa", "Helisa")}
               className="inline-flex h-7 items-center gap-1 rounded-md border-l border-teal/20 px-2 text-[11px] font-semibold text-teal hover:bg-bg-surface hover:text-teal-deep transition shadow-2xs cursor-pointer"
-              title="Exportar archivo de causación masiva para Helisa (01)"
+              title="Exportar archivo de causación masiva para Helisa (01 / 03)"
             >
               Helisa
             </button>
+            <select
+              defaultValue=""
+              onChange={(e) => {
+                const val = e.target.value as ExtraErpFormat | "";
+                if (!val) return;
+                const labels: Record<ExtraErpFormat, string> = {
+                  siigo_nube: "Siigo Nube",
+                  alegra: "Alegra",
+                  loggro: "Loggro",
+                  siesa: "Siesa / CGUno",
+                };
+                handleExportErp(val, labels[val]);
+                e.currentTarget.value = "";
+              }}
+              className="h-7 rounded-md border-l border-teal/20 bg-transparent px-1.5 text-[11px] font-semibold text-teal-deep outline-none hover:bg-bg-surface cursor-pointer"
+              title="Más plantillas de software contable (Siigo Nube, Alegra, Loggro, Siesa)"
+            >
+              <option value="">+ Más ERPs</option>
+              <option value="siigo_nube">Siigo Nube</option>
+              <option value="alegra">Alegra</option>
+              <option value="loggro">Loggro</option>
+              <option value="siesa">Siesa / CGUno</option>
+            </select>
           </div>
 
           <button
@@ -570,23 +619,23 @@ export function ResultBoard() {
       </div>
 
       <div className="mt-6 flex flex-col gap-3 no-print">
-        {/* Pestañas de estado */}
-        <div className="flex flex-wrap gap-1 rounded-lg border border-line bg-bg-elevated p-1">
+        {/* Pestañas de estado (scroll horizontal limpio en móvil, wrap en escritorio) */}
+        <div className="flex flex-nowrap sm:flex-wrap overflow-x-auto gap-1 rounded-xl border border-line bg-bg-elevated p-1 custom-scrollbar">
           {TABS.map((t) => (
             <button
               key={t.id}
               type="button"
               onClick={() => setTab(t.id)}
               className={cn(
-                "inline-flex h-9 items-center gap-1.5 rounded-md px-2.5 text-sm font-medium sm:px-3",
-                tab === t.id ? "bg-teal text-bg-elevated" : "text-ink-muted hover:text-ink",
+                "inline-flex h-9 shrink-0 items-center gap-1.5 rounded-lg px-2.5 text-xs sm:text-sm font-semibold sm:px-3 transition-colors",
+                tab === t.id ? "bg-teal text-white shadow-2xs" : "text-ink-muted hover:text-ink hover:bg-bg-subtle/50",
               )}
             >
               {t.label}
               <span
                 className={cn(
-                  "rounded-full px-1.5 text-[11px] tabular-nums",
-                  tab === t.id ? "bg-bg/20" : "bg-bg-subtle text-ink-subtle",
+                  "rounded-full px-1.5 text-[11px] font-mono tabular-nums",
+                  tab === t.id ? "bg-white/20 text-white" : "bg-bg-subtle text-ink-subtle",
                 )}
               >
                 {counts[t.id] ?? 0}
@@ -627,13 +676,13 @@ export function ResultBoard() {
             </span>
 
             {/* Píldoras de Filtro por Materialidad */}
-            <div className="flex items-center gap-1 rounded-lg border border-line bg-bg-elevated p-0.5 text-xs">
+            <div className="flex flex-wrap items-center gap-1 rounded-lg border border-line bg-bg-elevated p-0.5 text-xs">
               <button
                 type="button"
                 onClick={() => setMaterialidad("todos")}
                 className={cn(
                   "rounded px-2 py-1 font-medium transition",
-                  materialidad === "todos" ? "bg-teal text-bg-elevated font-semibold" : "text-ink-muted hover:text-ink",
+                  materialidad === "todos" ? "bg-teal text-white font-semibold" : "text-ink-muted hover:text-ink",
                 )}
               >
                 Todos
@@ -643,7 +692,7 @@ export function ResultBoard() {
                 onClick={() => setMaterialidad("altos")}
                 className={cn(
                   "rounded px-2 py-1 font-medium transition",
-                  materialidad === "altos" ? "bg-teal text-bg-elevated font-semibold" : "text-ink-muted hover:text-ink",
+                  materialidad === "altos" ? "bg-teal text-white font-semibold" : "text-ink-muted hover:text-ink",
                 )}
                 title="Filtrar facturas de monto mayor o igual a $5.000.000 COP"
               >
@@ -654,7 +703,7 @@ export function ResultBoard() {
                 onClick={() => setMaterialidad("con_sugerencia")}
                 className={cn(
                   "inline-flex items-center gap-1 rounded px-2 py-1 font-medium transition cursor-pointer",
-                  materialidad === "con_sugerencia" ? "bg-teal text-bg-elevated font-semibold" : "text-ink-muted hover:text-ink",
+                  materialidad === "con_sugerencia" ? "bg-teal text-white font-semibold" : "text-ink-muted hover:text-ink",
                 )}
                 title="Filtrar partidas con causas tributarias detectadas (Retefuente, IVA, Redondeo)"
               >
@@ -668,7 +717,7 @@ export function ResultBoard() {
                   "inline-flex items-center gap-1 rounded px-2 py-1 font-medium transition cursor-pointer",
                   materialidad === "riesgo_fiscal"
                     ? "bg-rose-600 text-white font-semibold"
-                    : "text-rose-700 hover:text-rose-900 bg-rose-50/70 hover:bg-rose-100/70 border border-rose-200/80",
+                    : "text-rose-700 dark:text-rose-300 hover:text-rose-900 dark:hover:text-rose-100 bg-rose-50/70 dark:bg-rose-950/50 hover:bg-rose-100/70 dark:hover:bg-rose-900/50 border border-rose-200/80 dark:border-rose-800/60",
                 )}
                 title="Filtrar facturas a crédito en riesgo por Art. 771-2 E.T. (sin acuses de recibo RADIAN)"
               >
@@ -680,7 +729,7 @@ export function ResultBoard() {
                 onClick={() => setMaterialidad("sin_revisar")}
                 className={cn(
                   "rounded px-2 py-1 font-medium transition",
-                  materialidad === "sin_revisar" ? "bg-teal text-bg-elevated font-semibold" : "text-ink-muted hover:text-ink",
+                  materialidad === "sin_revisar" ? "bg-teal text-white font-semibold" : "text-ink-muted hover:text-ink",
                 )}
                 title="Mostrar únicamente documentos sin validar"
               >
@@ -921,33 +970,52 @@ export function ResultBoard() {
           <div className="flex flex-wrap items-center gap-2 shrink-0">
             <button
               type="button"
-              onClick={() => {
-                exportSiigoTemplateXlsx(result.rows, result.company, result.periodLabel, mov);
-                flash("Plantilla de importación Siigo descargada (con cuentas PUC inteligentes)");
-              }}
+              onClick={() => handleExportErp("siigo", "Siigo")}
               className="inline-flex items-center gap-1.5 rounded-lg border border-teal/40 bg-bg-surface px-3 py-1.5 text-xs font-semibold text-teal hover:bg-teal hover:text-white transition shadow-2xs cursor-pointer"
             >
               <span>📘 Siigo</span>
             </button>
             <button
               type="button"
-              onClick={() => {
-                exportWorldOfficeTemplateXlsx(result.rows, result.company, result.periodLabel, mov);
-                flash("Plantilla de importación World Office descargada (con cuentas PUC inteligentes)");
-              }}
+              onClick={() => handleExportErp("siigo_nube", "Siigo Nube")}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-teal/40 bg-bg-surface px-3 py-1.5 text-xs font-semibold text-teal hover:bg-teal hover:text-white transition shadow-2xs cursor-pointer"
+            >
+              <span>☁️ Siigo Nube</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => handleExportErp("world_office", "World Office")}
               className="inline-flex items-center gap-1.5 rounded-lg border border-teal/40 bg-bg-surface px-3 py-1.5 text-xs font-semibold text-teal hover:bg-teal hover:text-white transition shadow-2xs cursor-pointer"
             >
               <span>📗 World Office</span>
             </button>
             <button
               type="button"
-              onClick={() => {
-                exportHelisaTemplateXlsx(result.rows, result.company, result.periodLabel, mov);
-                flash("Plantilla de importación Helisa descargada (con cuentas PUC inteligentes)");
-              }}
+              onClick={() => handleExportErp("helisa", "Helisa")}
               className="inline-flex items-center gap-1.5 rounded-lg border border-teal/40 bg-bg-surface px-3 py-1.5 text-xs font-semibold text-teal hover:bg-teal hover:text-white transition shadow-2xs cursor-pointer"
             >
               <span>📙 Helisa</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => handleExportErp("alegra", "Alegra")}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-teal/40 bg-bg-surface px-3 py-1.5 text-xs font-semibold text-teal hover:bg-teal hover:text-white transition shadow-2xs cursor-pointer"
+            >
+              <span>🟦 Alegra</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => handleExportErp("loggro", "Loggro")}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-teal/40 bg-bg-surface px-3 py-1.5 text-xs font-semibold text-teal hover:bg-teal hover:text-white transition shadow-2xs cursor-pointer"
+            >
+              <span>🟪 Loggro</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => handleExportErp("siesa", "Siesa / CGUno")}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-teal/40 bg-bg-surface px-3 py-1.5 text-xs font-semibold text-teal hover:bg-teal hover:text-white transition shadow-2xs cursor-pointer"
+            >
+              <span>🏢 Siesa</span>
             </button>
           </div>
         </div>
@@ -1022,43 +1090,58 @@ export function ResultBoard() {
         />
       ) : null}
 
-      <DianCufeUnlockerModal
-        open={showDianUnlockerModal}
-        onClose={() => setShowDianUnlockerModal(false)}
-        result={result}
-        initialRow={dianUnlockerRow ?? selected}
-      />
+      <Suspense fallback={null}>
+        {showDianUnlockerModal && (
+          <DianCufeUnlockerModal
+            open={showDianUnlockerModal}
+            onClose={() => setShowDianUnlockerModal(false)}
+            result={result}
+            initialRow={dianUnlockerRow ?? selected}
+          />
+        )}
 
-      <HistoryModal
-        open={showHistoryModal}
-        onClose={() => setShowHistoryModal(false)}
-        onSelectEntry={loadHistorySession}
-      />
-      <TaxSummaryModal
-        open={showTaxModal}
-        onClose={() => setShowTaxModal(false)}
-        result={result}
-      />
-      <ExecutiveReportModal
-        open={showReportModal}
-        onClose={() => setShowReportModal(false)}
-        result={result}
-        dianName={dianName}
-        movName={movName}
-      />
-      <NominaAuditModal
-        open={showNominaModal}
-        onClose={() => setShowNominaModal(false)}
-        result={result}
-        movLines={mov}
-      />
-      <ActaConciliacionModal
-        open={showActaModal}
-        onClose={() => setShowActaModal(false)}
-        result={result}
-        dianName={dianName}
-        movName={movName}
-      />
+        {showHistoryModal && (
+          <HistoryModal
+            open={showHistoryModal}
+            onClose={() => setShowHistoryModal(false)}
+            onSelectEntry={loadHistorySession}
+          />
+        )}
+        {showTaxModal && (
+          <TaxSummaryModal
+            open={showTaxModal}
+            onClose={() => setShowTaxModal(false)}
+            result={result}
+            movLines={mov}
+          />
+        )}
+        {showReportModal && (
+          <ExecutiveReportModal
+            open={showReportModal}
+            onClose={() => setShowReportModal(false)}
+            result={result}
+            dianName={dianName}
+            movName={movName}
+          />
+        )}
+        {showNominaModal && (
+          <NominaAuditModal
+            open={showNominaModal}
+            onClose={() => setShowNominaModal(false)}
+            result={result}
+            movLines={mov}
+          />
+        )}
+        {showActaModal && (
+          <ActaConciliacionModal
+            open={showActaModal}
+            onClose={() => setShowActaModal(false)}
+            result={result}
+            dianName={dianName}
+            movName={movName}
+          />
+        )}
+      </Suspense>
     </div>
   );
 }

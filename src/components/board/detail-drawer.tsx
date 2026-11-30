@@ -1,13 +1,14 @@
-import { useEffect } from "react";
-import { AlertTriangle, Check, Copy, Sparkles, X, ShieldCheck, BookOpen, Unlock, ExternalLink } from "lucide-react";
+import { useEffect, useState } from "react";
+import { AlertTriangle, Check, Copy, Sparkles, X, ShieldCheck, BookOpen, Unlock, ExternalLink, Edit3, Link2 } from "lucide-react";
 import { BadgeEstado } from "../badge-estado";
 import { reviewOf, useConciliacion } from "@/lib/store";
 import { daysAgo, formatDate, formatMoneyExact } from "@/lib/format";
 import { getTaxInsight } from "@/lib/tax-insights";
-import { inferPucAccountForRow } from "@/lib/puc-classifier";
+import { inferPucAccountForRow, saveLearnedPucRule } from "@/lib/puc-classifier";
 import { exportSiigoTemplateXlsx } from "@/lib/export-siigo";
 import { exportWorldOfficeTemplateXlsx } from "@/lib/export-worldoffice";
 import { exportHelisaTemplateXlsx } from "@/lib/export-helisa";
+import { exportExtraErpTemplateXlsx } from "@/lib/export-multi-erp";
 import { buildDianQrDirectUrl, getNitSinDv } from "@/lib/dian-pdf-unlocker";
 import type { ConciliacionRow } from "@/lib/types";
 import { cn } from "@/lib/cn";
@@ -29,15 +30,25 @@ export function DetailDrawer({
   const review = useConciliacion((s) => reviewOf(s.reviews, row));
   const setReview = useConciliacion((s) => s.setReview);
   const markValidated = useConciliacion((s) => s.markValidated);
+  const linkManualRow = useConciliacion((s) => s.linkManualRow);
   const flash = useConciliacion((s) => s.flash);
   const mov = useConciliacion((s) => s.mov);
   const result = useConciliacion((s) => s.result);
   const dias = daysAgo(row.fecha);
   const insight = getTaxInsight(row);
+  const [pucVersion, setPucVersion] = useState(0);
+  const [editingPuc, setEditingPuc] = useState(false);
+  const [customCuentaGasto, setCustomCuentaGasto] = useState("");
+  const [customNombreGasto, setCustomNombreGasto] = useState("");
+  const [manualSearch, setManualSearch] = useState("");
+
+  // Re-calcula al guardar una regla PUC aprendida (pucVersion)
   const pucSuggestion =
-    row.grupo === "Recibido" && row.estado !== "solo_siigo" && row.totalDian > 0
-      ? inferPucAccountForRow(row, mov)
+    row.grupo === "Recibido" && row.estado !== "solo_siigo" && row.totalDian > 0 && pucVersion >= 0
+      ? inferPucAccountForRow(row, mov, result?.company.nit || "")
       : null;
+
+  const isNC = /nota\s*(?:de\s*)?cr[eé]dito/i.test(row.tipo || "");
 
   useEffect(() => {
     function onKey(e: KeyboardEvent) {
@@ -143,7 +154,28 @@ export function DetailDrawer({
           <Field label="Valor en libros" value={row.hits.length ? formatMoneyExact(row.totalSiigo) : "—"} copyable />
           <Field label="Diferencia" value={formatMoneyExact(row.diferencia)} />
           <Field label="Cruce" value={row.matchVia || "sin match"} copyable={Boolean(row.matchVia)} />
+          {(row.inc ?? 0) > 0 && (
+            <Field label="Impoconsumo (INC)" value={formatMoneyExact(row.inc || 0)} />
+          )}
         </dl>
+        {row.eventosRadian && row.eventosRadian.length > 0 && (
+          <div className="mt-3 flex flex-wrap items-center gap-1.5 rounded-lg border border-line bg-bg-subtle/60 px-3 py-2 text-xs">
+            <span className="font-bold text-ink-muted">Eventos RADIAN DIAN:</span>
+            {row.eventosRadian.map((ev) => (
+              <span
+                key={ev}
+                className={cn(
+                  "rounded-full px-2 py-0.5 text-[10px] font-bold font-mono",
+                  ev.startsWith("031")
+                    ? "bg-rose-500/15 text-rose-600 dark:text-rose-400"
+                    : "bg-emerald-500/15 text-emerald-700 dark:text-emerald-300",
+                )}
+              >
+                {ev}
+              </span>
+            ))}
+          </div>
+        )}
         {row.estado === "posible_typo" && (
           <div className="mt-4 rounded-xl border border-amber-300 bg-amber-50/95 dark:border-amber-700/60 dark:bg-amber-950/60 p-3.5 text-xs text-amber-950 dark:text-amber-100 shadow-xs">
             <div className="flex items-center justify-between gap-2 mb-1.5">
@@ -216,110 +248,282 @@ export function DetailDrawer({
         ) : null}
 
         {/* Asiento Contable Sugerido (Partida Doble PUC) */}
-        {pucSuggestion && (
-          <div className="mt-4 rounded-xl border border-teal/30 bg-bg-surface p-3.5 text-xs shadow-xs">
-            <div className="flex items-center justify-between gap-2 mb-2">
-              <div className="flex items-center gap-1.5 font-bold text-ink">
-                <BookOpen className="size-4 text-teal shrink-0" />
-                <span>Asiento Contable PUC (Partida Doble)</span>
-              </div>
-              <span
-                className={cn(
-                  "rounded-full px-2 py-0.5 text-[10px] font-bold",
-                  pucSuggestion.origen === "historial_tercero"
-                    ? "bg-teal/15 text-teal"
-                    : "bg-bg-subtle text-ink-muted",
-                )}
-              >
-                {pucSuggestion.origen === "historial_tercero" ? "Historial Tercero" : "Clasificador PUC"}
-              </span>
-            </div>
+        {pucSuggestion && (() => {
+          const ivaAmt = Math.round(row.iva || 0);
+          const netAmt = Math.max(0, Math.round(row.totalDian - ivaAmt));
+          const baseImp = Math.max(0, Math.round(netAmt - (row.inc || 0)));
+          const reteFuenteAmt =
+            !isNC && pucSuggestion.cuentaReteFuente && pucSuggestion.tarifaReteFuente && baseImp > 0
+              ? Math.round(baseImp * pucSuggestion.tarifaReteFuente)
+              : 0;
+          const reteIcaAmt =
+            !isNC && pucSuggestion.cuentaReteIca && pucSuggestion.tarifaReteIca && baseImp > 0
+              ? Math.round(baseImp * pucSuggestion.tarifaReteIca)
+              : 0;
+          const netoPagarAmt = Math.max(0, Math.round(row.totalDian - reteFuenteAmt - reteIcaAmt));
 
-            <div className="overflow-hidden rounded-lg border border-line bg-bg-elevated">
-              <table className="w-full text-[11px]">
-                <thead className="border-b border-line bg-bg-subtle/60 text-ink-subtle uppercase">
-                  <tr>
-                    <th className="px-2.5 py-1.5 text-left">Cuenta PUC</th>
-                    <th className="px-2 py-1.5 text-right">Débito</th>
-                    <th className="px-2.5 py-1.5 text-right">Crédito</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-line">
-                  <tr>
-                    <td className="px-2.5 py-1.5">
-                      <span className="font-mono font-bold text-ink">{pucSuggestion.cuentaGasto}</span>
-                      <span className="ml-1.5 text-ink-muted">{pucSuggestion.nombreGasto}</span>
-                    </td>
-                    <td className="px-2 py-1.5 text-right font-mono font-semibold text-ink">
-                      {formatMoneyExact(Math.max(0, row.totalDian - (row.iva || 0)))}
-                    </td>
-                    <td className="px-2.5 py-1.5 text-right font-mono text-ink-subtle">—</td>
-                  </tr>
-                  {(row.iva || 0) > 0 && (
-                    <tr>
-                      <td className="px-2.5 py-1.5">
-                        <span className="font-mono font-bold text-ink">{pucSuggestion.cuentaIva}</span>
-                        <span className="ml-1.5 text-ink-muted">{pucSuggestion.nombreIva}</span>
-                      </td>
-                      <td className="px-2 py-1.5 text-right font-mono font-semibold text-ink">
-                        {formatMoneyExact(row.iva)}
-                      </td>
-                      <td className="px-2.5 py-1.5 text-right font-mono text-ink-subtle">—</td>
-                    </tr>
-                  )}
-                  <tr>
-                    <td className="px-2.5 py-1.5">
-                      <span className="font-mono font-bold text-teal">{pucSuggestion.cuentaPasivo}</span>
-                      <span className="ml-1.5 text-ink-muted">{pucSuggestion.nombrePasivo}</span>
-                    </td>
-                    <td className="px-2 py-1.5 text-right font-mono text-ink-subtle">—</td>
-                    <td className="px-2.5 py-1.5 text-right font-mono font-semibold text-teal">
-                      {formatMoneyExact(row.totalDian)}
-                    </td>
-                  </tr>
-                </tbody>
-              </table>
-            </div>
-
-            {result && row.hits.length === 0 && (
-              <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-line">
-                <span className="text-[11px] text-ink-muted font-medium">Causar esta factura en ERP:</span>
+          return (
+            <div className="mt-4 rounded-xl border border-teal/30 bg-bg-surface p-3.5 text-xs shadow-xs">
+              <div className="flex items-center justify-between gap-2 mb-2">
+                <div className="flex items-center gap-1.5 font-bold text-ink">
+                  <BookOpen className="size-4 text-teal shrink-0" />
+                  <span>
+                    Asiento Contable PUC ({isNC ? "Reversión Nota Crédito" : "Partida Doble"})
+                  </span>
+                </div>
                 <div className="flex items-center gap-1.5">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      exportSiigoTemplateXlsx([row], result.company, result.periodLabel, mov);
-                      flash(`Asiento Siigo descargado para ${row.numero}`);
-                    }}
-                    className="rounded-md border border-line bg-bg-elevated px-2 py-1 text-[11px] font-semibold text-ink hover:border-teal hover:text-teal transition cursor-pointer"
+                  <span
+                    className={cn(
+                      "rounded-full px-2 py-0.5 text-[10px] font-bold",
+                      pucSuggestion.origen === "regla_aprendida"
+                        ? "bg-emerald-500/15 text-emerald-700 dark:text-emerald-300"
+                        : pucSuggestion.origen === "historial_tercero"
+                        ? "bg-teal/15 text-teal"
+                        : "bg-bg-subtle text-ink-muted",
+                    )}
                   >
-                    📘 Siigo
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      exportWorldOfficeTemplateXlsx([row], result.company, result.periodLabel, mov);
-                      flash(`Asiento World Office descargado para ${row.numero}`);
-                    }}
-                    className="rounded-md border border-line bg-bg-elevated px-2 py-1 text-[11px] font-semibold text-ink hover:border-teal hover:text-teal transition cursor-pointer"
-                  >
-                    📗 World Office
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      exportHelisaTemplateXlsx([row], result.company, result.periodLabel, mov);
-                      flash(`Asiento Helisa descargado para ${row.numero}`);
-                    }}
-                    className="rounded-md border border-line bg-bg-elevated px-2 py-1 text-[11px] font-semibold text-ink hover:border-teal hover:text-teal transition cursor-pointer"
-                  >
-                    📙 Helisa
-                  </button>
+                    {pucSuggestion.origen === "regla_aprendida"
+                      ? "Regla Aprendida"
+                      : pucSuggestion.origen === "historial_tercero"
+                      ? "Historial Tercero"
+                      : "Clasificador PUC"}
+                  </span>
+                  {row.nitContraparte && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setCustomCuentaGasto(pucSuggestion.cuentaGasto);
+                        setCustomNombreGasto(pucSuggestion.nombreGasto);
+                        setEditingPuc((prev) => !prev);
+                      }}
+                      className="inline-flex items-center gap-1 rounded border border-line bg-bg-elevated px-1.5 py-0.5 text-[10px] font-semibold text-ink-muted hover:border-teal hover:text-teal transition cursor-pointer"
+                      title="Personalizar y recordar la cuenta PUC de gasto/costo para este proveedor"
+                    >
+                      <Edit3 className="size-3" />
+                      <span>Editar PUC</span>
+                    </button>
+                  )}
                 </div>
               </div>
-            )}
-          </div>
-        )}
+
+              {editingPuc && (
+                <div className="mb-2.5 rounded-lg border border-teal/40 bg-teal-soft/20 p-2.5 space-y-2">
+                  <p className="text-[11px] font-semibold text-teal-deep">
+                    Guardar regla permanente para {row.nombreContraparte || row.nitContraparte}:
+                  </p>
+                  <div className="grid grid-cols-3 gap-2">
+                    <input
+                      type="text"
+                      value={customCuentaGasto}
+                      onChange={(e) => setCustomCuentaGasto(e.target.value)}
+                      placeholder="Ej. 51353001"
+                      className="rounded border border-line bg-bg-elevated px-2 py-1 font-mono text-xs outline-none focus:border-teal"
+                    />
+                    <input
+                      type="text"
+                      value={customNombreGasto}
+                      onChange={(e) => setCustomNombreGasto(e.target.value)}
+                      placeholder="Nombre cuenta gasto/costo"
+                      className="col-span-2 rounded border border-line bg-bg-elevated px-2 py-1 text-xs outline-none focus:border-teal"
+                    />
+                  </div>
+                  <div className="flex justify-end gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => setEditingPuc(false)}
+                      className="rounded px-2 py-1 text-[11px] text-ink-muted hover:text-ink cursor-pointer"
+                    >
+                      Cancelar
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const cleanCode = customCuentaGasto.trim();
+                        if (!/^\d{4,10}$/.test(cleanCode)) {
+                          flash("Ingresa un código PUC numérico válido (4 a 10 dígitos).");
+                          return;
+                        }
+                        saveLearnedPucRule(result?.company.nit || "", row.nitContraparte, {
+                          ...pucSuggestion,
+                          cuentaGasto: cleanCode,
+                          nombreGasto: customNombreGasto.trim() || "Gasto / Costo asignado",
+                        });
+                        setPucVersion((v) => v + 1);
+                        setEditingPuc(false);
+                        flash(`Regla PUC ${cleanCode} guardada para ${row.nombreContraparte || row.nitContraparte}`);
+                      }}
+                      className="rounded bg-teal px-2.5 py-1 text-[11px] font-bold text-white hover:bg-teal-deep cursor-pointer"
+                    >
+                      Guardar para este NIT
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              <div className="overflow-hidden rounded-lg border border-line bg-bg-elevated">
+                <table className="w-full text-[11px]">
+                  <thead className="border-b border-line bg-bg-subtle/60 text-ink-subtle uppercase">
+                    <tr>
+                      <th className="px-2.5 py-1.5 text-left">Cuenta PUC</th>
+                      <th className="px-2 py-1.5 text-right">Débito</th>
+                      <th className="px-2.5 py-1.5 text-right">Crédito</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-line">
+                    <tr>
+                      <td className="px-2.5 py-1.5">
+                        <span className="font-mono font-bold text-ink">{pucSuggestion.cuentaGasto}</span>
+                        <span className="ml-1.5 text-ink-muted">{pucSuggestion.nombreGasto}</span>
+                      </td>
+                      <td className="px-2 py-1.5 text-right font-mono font-semibold text-ink">
+                        {isNC ? "—" : formatMoneyExact(netAmt)}
+                      </td>
+                      <td className="px-2.5 py-1.5 text-right font-mono font-semibold text-ink">
+                        {isNC ? formatMoneyExact(netAmt) : "—"}
+                      </td>
+                    </tr>
+                    {ivaAmt > 0 && (
+                      <tr>
+                        <td className="px-2.5 py-1.5">
+                          <span className="font-mono font-bold text-ink">{pucSuggestion.cuentaIva}</span>
+                          <span className="ml-1.5 text-ink-muted">{pucSuggestion.nombreIva}</span>
+                        </td>
+                        <td className="px-2 py-1.5 text-right font-mono font-semibold text-ink">
+                          {isNC ? "—" : formatMoneyExact(ivaAmt)}
+                        </td>
+                        <td className="px-2.5 py-1.5 text-right font-mono font-semibold text-ink">
+                          {isNC ? formatMoneyExact(ivaAmt) : "—"}
+                        </td>
+                      </tr>
+                    )}
+                    {reteFuenteAmt > 0 && pucSuggestion.cuentaReteFuente && (
+                      <tr>
+                        <td className="px-2.5 py-1.5">
+                          <span className="font-mono font-bold text-amber-700 dark:text-amber-300">
+                            {pucSuggestion.cuentaReteFuente}
+                          </span>
+                          <span className="ml-1.5 text-ink-muted">
+                            {pucSuggestion.nombreReteFuente || "ReteFuente"}
+                          </span>
+                        </td>
+                        <td className="px-2 py-1.5 text-right font-mono text-ink-subtle">—</td>
+                        <td className="px-2.5 py-1.5 text-right font-mono font-semibold text-amber-700 dark:text-amber-300">
+                          {formatMoneyExact(reteFuenteAmt)}
+                        </td>
+                      </tr>
+                    )}
+                    {reteIcaAmt > 0 && pucSuggestion.cuentaReteIca && (
+                      <tr>
+                        <td className="px-2.5 py-1.5">
+                          <span className="font-mono font-bold text-amber-700 dark:text-amber-300">
+                            {pucSuggestion.cuentaReteIca}
+                          </span>
+                          <span className="ml-1.5 text-ink-muted">
+                            {pucSuggestion.nombreReteIca || "ReteICA"}
+                          </span>
+                        </td>
+                        <td className="px-2 py-1.5 text-right font-mono text-ink-subtle">—</td>
+                        <td className="px-2.5 py-1.5 text-right font-mono font-semibold text-amber-700 dark:text-amber-300">
+                          {formatMoneyExact(reteIcaAmt)}
+                        </td>
+                      </tr>
+                    )}
+                    <tr>
+                      <td className="px-2.5 py-1.5">
+                        <span className="font-mono font-bold text-teal">{pucSuggestion.cuentaPasivo}</span>
+                        <span className="ml-1.5 text-ink-muted">{pucSuggestion.nombrePasivo}</span>
+                      </td>
+                      <td className="px-2 py-1.5 text-right font-mono font-semibold text-teal">
+                        {isNC ? formatMoneyExact(netoPagarAmt) : "—"}
+                      </td>
+                      <td className="px-2.5 py-1.5 text-right font-mono font-semibold text-teal">
+                        {isNC ? "—" : formatMoneyExact(netoPagarAmt)}
+                      </td>
+                    </tr>
+                  </tbody>
+                </table>
+              </div>
+
+              {result && row.hits.length === 0 && (
+                <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-line">
+                  <span className="text-[11px] text-ink-muted font-medium">Causar esta factura en ERP:</span>
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        exportSiigoTemplateXlsx([row], result.company, result.periodLabel, mov);
+                        flash(`Asiento Siigo descargado para ${row.numero}`);
+                      }}
+                      className="rounded-md border border-line bg-bg-elevated px-2 py-1 text-[11px] font-semibold text-ink hover:border-teal hover:text-teal transition cursor-pointer"
+                    >
+                      📘 Siigo
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        exportExtraErpTemplateXlsx("siigo_nube", [row], result.company, result.periodLabel, mov);
+                        flash(`Asiento Siigo Nube descargado para ${row.numero}`);
+                      }}
+                      className="rounded-md border border-line bg-bg-elevated px-2 py-1 text-[11px] font-semibold text-ink hover:border-teal hover:text-teal transition cursor-pointer"
+                    >
+                      ☁️ Siigo Nube
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        exportWorldOfficeTemplateXlsx([row], result.company, result.periodLabel, mov);
+                        flash(`Asiento World Office descargado para ${row.numero}`);
+                      }}
+                      className="rounded-md border border-line bg-bg-elevated px-2 py-1 text-[11px] font-semibold text-ink hover:border-teal hover:text-teal transition cursor-pointer"
+                    >
+                      📗 World Office
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        exportHelisaTemplateXlsx([row], result.company, result.periodLabel, mov);
+                        flash(`Asiento Helisa descargado para ${row.numero}`);
+                      }}
+                      className="rounded-md border border-line bg-bg-elevated px-2 py-1 text-[11px] font-semibold text-ink hover:border-teal hover:text-teal transition cursor-pointer"
+                    >
+                      📙 Helisa
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        exportExtraErpTemplateXlsx("alegra", [row], result.company, result.periodLabel, mov);
+                        flash(`Asiento Alegra descargado para ${row.numero}`);
+                      }}
+                      className="rounded-md border border-line bg-bg-elevated px-2 py-1 text-[11px] font-semibold text-ink hover:border-teal hover:text-teal transition cursor-pointer"
+                    >
+                      🟦 Alegra
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        exportExtraErpTemplateXlsx("loggro", [row], result.company, result.periodLabel, mov);
+                        flash(`Asiento Loggro descargado para ${row.numero}`);
+                      }}
+                      className="rounded-md border border-line bg-bg-elevated px-2 py-1 text-[11px] font-semibold text-ink hover:border-teal hover:text-teal transition cursor-pointer"
+                    >
+                      🟪 Loggro
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        exportExtraErpTemplateXlsx("siesa", [row], result.company, result.periodLabel, mov);
+                        flash(`Asiento Siesa descargado para ${row.numero}`);
+                      }}
+                      className="rounded-md border border-line bg-bg-elevated px-2 py-1 text-[11px] font-semibold text-ink hover:border-teal hover:text-teal transition cursor-pointer"
+                    >
+                      🏢 Siesa
+                    </button>
+                  </div>
+                </div>
+              )}
+            </div>
+          );
+        })()}
         {row.cufe ? (
           <div className="mt-4 rounded-xl border border-teal/35 bg-teal-soft/20 p-3 space-y-2.5">
             <div className="flex items-center justify-between gap-2">
@@ -375,6 +579,93 @@ export function DetailDrawer({
           </div>
         ) : null}
 
+        {/* Cruce Manual 1-a-1 con Comprobante en "Solo en libros" */}
+        {result &&
+          (row.estado === "pendiente" || row.estado === "diferencia" || row.estado === "posible_typo") && (() => {
+            const soloLibrosRows = result.rows.filter((r) => r.estado === "solo_siigo");
+            if (soloLibrosRows.length === 0) return null;
+            const cleanNitRow = (row.nitContraparte || "").replace(/\D/g, "").slice(0, 9);
+            const q = manualSearch.trim().toLowerCase();
+            const candidates = soloLibrosRows
+              .filter((o) => {
+                if (!q) return true;
+                return (
+                  (o.numero || "").toLowerCase().includes(q) ||
+                  (o.nombreContraparte || "").toLowerCase().includes(q) ||
+                  (o.nitContraparte || "").includes(q) ||
+                  o.comprobantes.join(" ").toLowerCase().includes(q)
+                );
+              })
+              .sort((a, b) => {
+                const sameNitA = cleanNitRow && (a.nitContraparte || "").replace(/\D/g, "").slice(0, 9) === cleanNitRow ? 1 : 0;
+                const sameNitB = cleanNitRow && (b.nitContraparte || "").replace(/\D/g, "").slice(0, 9) === cleanNitRow ? 1 : 0;
+                if (sameNitA !== sameNitB) return sameNitB - sameNitA;
+                return Math.abs(a.totalSiigo - row.totalDian) - Math.abs(b.totalSiigo - row.totalDian);
+              })
+              .slice(0, 5);
+
+            return (
+              <div className="mt-4 rounded-xl border border-line bg-bg-surface p-3.5 text-xs space-y-2.5 shadow-2xs">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-1.5 font-bold text-ink">
+                    <Link2 className="size-4 text-teal shrink-0" />
+                    <span>Cruce Manual con Comprobante en Libros</span>
+                  </div>
+                  <span className="text-[10px] font-semibold text-ink-subtle">
+                    {soloLibrosRows.length} sin cruzar
+                  </span>
+                </div>
+                <input
+                  type="text"
+                  value={manualSearch}
+                  onChange={(e) => setManualSearch(e.target.value)}
+                  placeholder="Buscar comprobante huérfano por N°, NIT o tercero..."
+                  className="w-full rounded-lg border border-line bg-bg-elevated px-2.5 py-1.5 text-xs outline-none focus:border-teal"
+                />
+                {candidates.length === 0 ? (
+                  <p className="text-[11px] text-ink-subtle">No se encontraron comprobantes con ese criterio.</p>
+                ) : (
+                  <div className="space-y-1.5 max-h-44 overflow-y-auto pr-0.5">
+                    {candidates.map((cand) => {
+                      const sameNit =
+                        cleanNitRow &&
+                        (cand.nitContraparte || "").replace(/\D/g, "").slice(0, 9) === cleanNitRow;
+                      return (
+                        <div
+                          key={cand.id}
+                          className="flex items-center justify-between gap-2 rounded-lg border border-line bg-bg-elevated px-2.5 py-1.5"
+                        >
+                          <div className="min-w-0">
+                            <div className="flex items-center gap-1.5">
+                              <span className="font-mono font-bold text-ink truncate">
+                                {cand.numero || cand.comprobantes[0] || "Comprobante"}
+                              </span>
+                              {sameNit && (
+                                <span className="rounded bg-teal/15 px-1.5 py-0.5 text-[9px] font-bold text-teal shrink-0">
+                                  Mismo NIT
+                                </span>
+                              )}
+                            </div>
+                            <div className="truncate text-[11px] text-ink-muted">
+                              {cand.nombreContraparte || cand.nitContraparte} · {formatMoneyExact(cand.totalSiigo)}
+                            </div>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => linkManualRow(row.id, cand.id)}
+                            className="shrink-0 rounded-md bg-teal px-2.5 py-1 text-[11px] font-bold text-white hover:bg-teal-deep transition cursor-pointer"
+                          >
+                            Vincular
+                          </button>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+            );
+          })()}
+
         <div className="mt-5 rounded-xl border border-line bg-bg px-3 py-3">
           <p className="text-xs font-semibold uppercase tracking-wider text-ink-subtle">
             Control de Auditoría y Trazabilidad
@@ -400,8 +691,8 @@ export function DetailDrawer({
               className={cn(
                 "inline-flex h-10 items-center justify-center gap-2 rounded-lg px-3 text-sm font-semibold cursor-pointer",
                 review?.done && review.action === "validada"
-                  ? "bg-ok-bg text-ok"
-                  : "bg-teal text-bg-elevated",
+                  ? "bg-ok-bg text-ok border border-ok/30"
+                  : "bg-teal text-white hover:bg-teal-deep transition",
               )}
             >
               <Check className="size-4" />

@@ -1,4 +1,4 @@
-import { useRef, useState, useEffect } from "react";
+import { useRef, useState, useEffect, lazy, Suspense } from "react";
 import {
   Building2,
   Loader2,
@@ -26,12 +26,16 @@ import {
   parseMovSheet,
   readWorkbook,
 } from "@/lib/parse-excel";
-import type { ColumnMapping, DetectedProfile, SoftwareProfileId } from "@/lib/types";
+import { parseDianXmlOrZipFile } from "@/lib/parse-dian-xml";
+import type { ColumnMapping, DetectedProfile, DianDoc, SoftwareProfileId } from "@/lib/types";
 import { useConciliacion } from "@/lib/store";
 import { buildDemoConciliacionData } from "@/lib/demo-data";
 import { getHistoryEntries, syncUserHistoryWithCloud } from "@/lib/history-store";
 import { useTributoAuth } from "./tributo-auth-guardian";
-import { HistoryModal } from "./history-modal";
+
+const HistoryModal = lazy(() =>
+  import("./history-modal").then((m) => ({ default: m.HistoryModal })),
+);
 import { GuiaConciliacionModal } from "./guia-conciliacion-modal";
 import { ColumnMapperModal } from "./column-mapper-modal";
 import { cn } from "@/lib/cn";
@@ -51,6 +55,7 @@ export function UploadPanel() {
   const [historyCount, setHistoryCount] = useState(0);
 
   const [dianWb, setDianWb] = useState<XLSX.WorkBook | null>(null);
+  const [dianPreParsedDocs, setDianPreParsedDocs] = useState<DianDoc[] | null>(null);
   const [movWb, setMovWb] = useState<XLSX.WorkBook | null>(null);
 
   const [dianSheets, setDianSheets] = useState<string[]>([]);
@@ -89,16 +94,47 @@ export function UploadPanel() {
     }
   }, [showHistory, userKey]);
 
-  async function handleDianPick(file: File | null) {
-    setDianFile(file);
-    if (!file) {
+  async function handleDianPick(fileOrList: File | FileList | null) {
+    if (!fileOrList) {
+      setDianFile(null);
       setDianWb(null);
+      setDianPreParsedDocs(null);
       setDianSheets([]);
       setSelectedDianSheet("");
       return;
     }
+
+    const files = fileOrList instanceof File ? [fileOrList] : Array.from(fileOrList);
+    if (!files.length) return;
+    const firstFile = files[0];
+    setDianFile(firstFile);
+
     try {
-      const wb = await readWorkbook(file);
+      const isXmlOrZip = files.some((f) => /\.(xml|zip)$/i.test(f.name));
+      if (isXmlOrZip) {
+        const allXmlDocs: DianDoc[] = [];
+        for (const f of files) {
+          if (/\.(xml|zip)$/i.test(f.name)) {
+            const parsed = await parseDianXmlOrZipFile(f);
+            allXmlDocs.push(...parsed);
+          } else {
+            const wb = await readWorkbook(f);
+            allXmlDocs.push(...parseDianSheet(wb));
+          }
+        }
+        if (!allXmlDocs.length) {
+          throw new Error("No se detectaron facturas electrónicas UBL 2.1 válidas dentro del archivo XML/ZIP.");
+        }
+        setDianWb(null);
+        setDianPreParsedDocs(allXmlDocs);
+        setDianSheets([`UBL 2.1 (${allXmlDocs.length} docs)`]);
+        setSelectedDianSheet(`UBL 2.1 (${allXmlDocs.length} docs)`);
+        setError(null);
+        return;
+      }
+
+      setDianPreParsedDocs(null);
+      const wb = await readWorkbook(firstFile);
       setDianWb(wb);
       const sheets = getWorkbookSheets(wb);
       setDianSheets(sheets);
@@ -163,9 +199,16 @@ export function UploadPanel() {
     setBusy(true);
     setError(null);
     try {
-      const dWb = dianWb || (await readWorkbook(dianFile));
+      let dian: DianDoc[] = [];
+      if (dianPreParsedDocs && dianPreParsedDocs.length > 0) {
+        dian = dianPreParsedDocs;
+      } else if (/\.(xml|zip)$/i.test(dianFile.name)) {
+        dian = await parseDianXmlOrZipFile(dianFile);
+      } else {
+        const dWb = dianWb || (await readWorkbook(dianFile));
+        dian = parseDianSheet(dWb, selectedDianSheet);
+      }
       const mWb = movWb || (await readWorkbook(movFile));
-      const dian = parseDianSheet(dWb, selectedDianSheet);
       const mov = parseMovSheet(mWb, selectedMovSheet, {
         mapping: customMapping ?? detectedMovProfile?.mapping,
         profileId: customProfileId ?? detectedMovProfile?.id,
@@ -190,9 +233,9 @@ export function UploadPanel() {
   const isReadyToReconcile = Boolean(dianFile && movFile && !busy);
 
   return (
-    <div className="mx-auto max-w-4xl px-3 sm:px-4 pb-8 pt-1 sm:pt-2 relative">
+    <div className="mx-auto max-w-4xl px-3 sm:px-4 pb-8 pt-1 sm:pt-2 relative overflow-x-clip">
       {/* Glow de Fondo */}
-      <div className="pointer-events-none absolute -top-16 left-1/2 -translate-x-1/2 w-[600px] h-[220px] bg-linear-to-b from-teal-500/10 via-emerald-500/5 to-transparent blur-3xl -z-10" />
+      <div className="pointer-events-none absolute -top-16 left-1/2 -translate-x-1/2 w-full max-w-[600px] h-[220px] bg-linear-to-b from-teal-500/10 via-emerald-500/5 to-transparent blur-3xl -z-10" />
 
       {/* Hero Header Corporativo */}
       <div className="text-center max-w-2xl mx-auto mb-4 sm:mb-6 space-y-2 sm:space-y-2.5">
@@ -205,9 +248,9 @@ export function UploadPanel() {
           <span className="tracking-wide uppercase">Motor de Auditoría y Cruce Fiscal 2026</span>
         </div>
 
-        <h1 className="text-2xl sm:text-3xl lg:text-4xl font-black tracking-tight text-ink leading-tight">
+        <h1 className="font-display text-2xl sm:text-3xl lg:text-4xl font-extrabold tracking-tight text-ink leading-tight">
           Conciliador de Facturas DIAN{" "}
-          <span className="bg-linear-to-r from-teal-700 via-teal-600 to-emerald-600 dark:from-teal-400 dark:to-emerald-400 bg-clip-text text-transparent">
+          <span className="bg-linear-to-r from-teal-700 via-teal-600 to-emerald-600 dark:from-teal-300 dark:to-emerald-300 bg-clip-text text-transparent">
             vs. Libros Contables
           </span>
         </h1>
@@ -340,8 +383,8 @@ export function UploadPanel() {
         <InteractiveDropCard
           step="1"
           label="Reporte Oficial DIAN"
-          hint="Excel descargado de Facturación Electrónica DIAN"
-          badgeText="Documentos Recibidos (.xlsx)"
+          hint="Excel/CSV de Facturación DIAN o paquete .ZIP / .XML UBL 2.1"
+          badgeText="Documentos (.xlsx, .csv, .zip, .xml)"
           file={dianFile}
           sheets={dianSheets}
           selectedSheet={selectedDianSheet}
@@ -357,8 +400,9 @@ export function UploadPanel() {
           onDrop={(e) => {
             e.preventDefault();
             setIsDraggingDian(false);
-            const dropped = e.dataTransfer.files?.[0];
-            if (dropped) void handleDianPick(dropped);
+            if (e.dataTransfer.files?.length) {
+              void handleDianPick(e.dataTransfer.files);
+            }
           }}
         />
 
@@ -366,8 +410,8 @@ export function UploadPanel() {
         <InteractiveDropCard
           step="2"
           label="Movimiento Contable ERP"
-          hint="Extracto de Siigo, World Office, Helisa, Alegra, Loggro o Excel"
-          badgeText="Libro Auxiliar / Comprobantes (.xlsx)"
+          hint="Siigo, World Office, Helisa, Siesa, Alegra, Loggro, Contai, Novasoft, Odoo, SAP o CSV"
+          badgeText="Libro Auxiliar (.xlsx, .xls, .csv)"
           file={movFile}
           sheets={movSheets}
           selectedSheet={selectedMovSheet}
@@ -421,14 +465,15 @@ export function UploadPanel() {
       <input
         ref={dianRef}
         type="file"
-        accept=".xlsx,.xls"
+        multiple
+        accept=".xlsx,.xls,.csv,.xml,.zip"
         className="hidden"
-        onChange={(e) => void handleDianPick(e.target.files?.[0] ?? null)}
+        onChange={(e) => void handleDianPick(e.target.files?.length ? e.target.files : null)}
       />
       <input
         ref={movRef}
         type="file"
-        accept=".xlsx,.xls"
+        accept=".xlsx,.xls,.csv"
         className="hidden"
         onChange={(e) => void handleMovPick(e.target.files?.[0] ?? null)}
       />
@@ -521,7 +566,7 @@ export function UploadPanel() {
 
         <div className="flex flex-wrap items-center gap-1.5 text-[11px] shrink-0">
           <span className="font-semibold text-ink-subtle mr-0.5">Compatible con:</span>
-          {["Siigo", "Helisa", "World Office", "CGUNO", "Alegra", "Loggro", "Excel"].map((erp) => (
+          {["Siigo", "World Office", "Helisa", "Siesa / CGUno", "Alegra", "Loggro", "Contai", "Novasoft", "ContaPyme", "Odoo", "XML / ZIP"].map((erp) => (
             <span
               key={erp}
               className="rounded-md border border-line bg-bg-surface px-2 py-0.5 font-bold text-ink-muted hover:text-teal hover:border-teal/40 transition-colors shadow-2xs"
@@ -533,11 +578,15 @@ export function UploadPanel() {
       </div>
 
       {/* Modales de Historial, Guía y Mapeador Universal */}
-      <HistoryModal
-        open={showHistory}
-        onClose={() => setShowHistory(false)}
-        onSelectEntry={(entry) => loadHistorySession(entry)}
-      />
+      {showHistory && (
+        <Suspense fallback={null}>
+          <HistoryModal
+            open={showHistory}
+            onClose={() => setShowHistory(false)}
+            onSelectEntry={(entry) => loadHistorySession(entry)}
+          />
+        </Suspense>
+      )}
 
       <GuiaConciliacionModal
         open={showGuia}

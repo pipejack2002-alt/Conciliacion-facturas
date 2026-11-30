@@ -384,15 +384,19 @@ function collectHits(
   const isNC = isCreditNote(doc.tipo);
   const cpNitK = nitKey(cpNit);
 
-  // Exact matching by number or token
+  // Exact matching by number or token (Siigo Pyme + Siigo Nube, World Office, Helisa, Alegra, Loggro, Siesa, Contai, Novasoft, ContaPyme, Odoo, SAP)
   const byNumber = indexed.filter((l) => {
     if (!f || f === "0" || l.folioN !== f) return false;
     if (cpNitK && l.nitK && l.nitK !== cpNitK && !sale) return false;
     const lettr = compLetter(l.base);
-    if (isNC) return lettr === "U" || lettr === "P" || lettr === "F";
-    if (sale) return lettr === "F";
-    if (soporte || grupo === "Recibido") return lettr === "P" || lettr === "F" || lettr === "U";
-    return lettr === "F" || lettr === "P" || lettr === "U";
+    const baseUp = (l.base || "").trim().toUpperCase();
+    const isMultiSale = /^(FV|FVE|VTA|FAC\b)/i.test(baseUp);
+    const isMultiPur = /^(FC|COM|CP\b|CAU|DS|DSE)/i.test(baseUp);
+    const isMultiNC = /^(NC|NCC|NCE|NOT|DEV)/i.test(baseUp);
+    if (isNC) return lettr === "U" || lettr === "P" || lettr === "F" || isMultiNC || isMultiPur;
+    if (sale) return lettr === "F" || isMultiSale;
+    if (soporte || grupo === "Recibido") return lettr === "P" || lettr === "F" || lettr === "U" || isMultiPur || isMultiNC;
+    return lettr === "F" || lettr === "P" || lettr === "U" || isMultiSale || isMultiPur || isMultiNC;
   });
 
   const byToken = indexed.filter((l) => {
@@ -635,7 +639,16 @@ function uniqueRegistros(hits: IndexedLine[], isDocNC?: boolean): string[] {
     return [...new Set(hits.map((h) => h.base).filter(Boolean))];
   }
   const purchaseComps = hits
-    .filter((h) => !h.base.startsWith("G ") && !h.base.startsWith("G-") && !h.base.startsWith("R ") && !h.base.startsWith("R-") && !h.base.startsWith("U ") && !h.base.startsWith("U-"))
+    .filter(
+      (h) =>
+        !h.base.startsWith("G ") &&
+        !h.base.startsWith("G-") &&
+        !h.base.startsWith("R ") &&
+        !h.base.startsWith("R-") &&
+        !h.base.startsWith("U ") &&
+        !h.base.startsWith("U-") &&
+        !/^(CE|RC|EGR|REC|PAG)[\s\-_]/i.test(h.base),
+    )
     .map((h) => h.base)
     .filter(Boolean);
   return [...new Set(purchaseComps.length ? purchaseComps : hits.map((h) => h.base).filter(Boolean))];
@@ -645,7 +658,15 @@ function amountsMatch(dianTotal: number, iva: number, siigo: number): boolean {
   if (siigo <= 0 || dianTotal <= 0) return false;
   const net = dianTotal - (iva || 0);
   const base19 = dianTotal / 1.19;
-  if (closeAmount(siigo, dianTotal) || (net > 0 && closeAmount(siigo, net)) || closeAmount(siigo, base19)) {
+  const base5 = dianTotal / 1.05;
+  const base8 = dianTotal / 1.08; // Impoconsumo 8% (restaurantes, telefonía móvil)
+  if (
+    closeAmount(siigo, dianTotal) ||
+    (net > 0 && closeAmount(siigo, net)) ||
+    closeAmount(siigo, base19) ||
+    closeAmount(siigo, base5) ||
+    closeAmount(siigo, base8)
+  ) {
     return true;
   }
   const rates = [0.01, 0.025, 0.035, 0.04, 0.044, 0.06, 0.11];
@@ -771,7 +792,8 @@ function classifyRow(
   const comps = uniqueRegistros(registro, isCreditNote(doc.tipo));
   if (countDuplicateComps(comps, doc, registro, dianDocCountForCp) >= 2) return "duplicado";
   const dianTotal = doc.total || 0;
-  if (dianTotal > 0 && amount > 0 && !amountsMatch(dianTotal, doc.iva || 0, amount)) {
+  const totalTaxes = (doc.iva || 0) + (doc.inc || 0);
+  if (dianTotal > 0 && amount > 0 && !amountsMatch(dianTotal, totalTaxes, amount)) {
     const diff = Math.abs(dianTotal - amount);
     const rel = diff / dianTotal;
     if (diff > 5000 && rel > 0.08) return "diferencia";
@@ -850,6 +872,75 @@ function findCruzes(rows: ConciliacionRow[]): CruceNC[] {
   return out;
 }
 
+/**
+ * Extrae los eventos RADIAN reales (030 Acuse, 031 Reclamo, 032 Recibo bien, 033 Aceptación expresa, 034 Aceptación tácita)
+ * contenidos en las filas `Application response` del reporte oficial de la DIAN, indexados por `nitProveedor|prefijoFolio` y `prefijoFolio`.
+ */
+function extractRadianEventsMap(
+  dian: DianDoc[],
+  companyNit: string,
+): Map<string, string[]> {
+  const map = new Map<string, string[]>();
+  const addEvt = (key: string, label: string) => {
+    if (!key) return;
+    const arr = map.get(key) || [];
+    if (!arr.includes(label)) {
+      arr.push(label);
+      map.set(key, arr);
+    }
+  };
+
+  for (const d of dian) {
+    const rawText = `${d.tipo || ""} ${d.estadoDian || ""} ${d.prefijo || ""} ${d.folio || ""}`;
+    const isEventRow =
+      isNoise(d) ||
+      /\b(030|031|032|033|034)\b/.test(d.tipo || "") ||
+      /acuse\s+de\s+recibo|recibo\s+del\s+bien|aceptaci[oó]n\s+(expresa|t[aá]cita)|reclamo\s+de\s+la\s+factura/i.test(
+        d.tipo || "",
+      );
+    if (!isEventRow || (d.total && d.total > 0)) continue;
+
+    let label = "Evento RADIAN registrado";
+    if (/031|reclamo|rechaz/i.test(rawText)) {
+      label = "031 Reclamo de la factura";
+    } else if (/034|t[aá]cita/i.test(rawText)) {
+      label = "034 Aceptación tácita";
+    } else if (/033|aceptaci[oó]n\s+expresa/i.test(rawText)) {
+      label = "033 Aceptación expresa";
+    } else if (/032|recibo\s+del\s+bien|mercanc[ií]a|servicio/i.test(rawText)) {
+      label = "032 Recibo del bien/servicio";
+    } else if (/030|acuse/i.test(rawText)) {
+      label = "030 Acuse de recibo";
+    } else {
+      label = `Evento RADIAN (${d.fechaEmision || "Aprobado"})`;
+    }
+
+    const cp = counterpart(d, companyNit);
+    const cpNit = nitKey(cp.nit);
+
+    const refCandidates: string[] = [];
+    if (d.docReferencia) {
+      const cRef = compact(d.docReferencia);
+      if (cRef.length >= 2) refCandidates.push(cRef);
+    }
+    const pf = compact(d.prefijo) + stripZeros(d.folio);
+    if (pf && pf !== "0" && pf.length >= 2) {
+      refCandidates.push(pf);
+    }
+    const fOnly = stripZeros(d.folio);
+    if (fOnly && fOnly !== "0" && fOnly.length >= 3) {
+      refCandidates.push(fOnly);
+    }
+
+    for (const ref of refCandidates) {
+      if (cpNit) addEvt(`${cpNit}|${ref}`, label);
+      addEvt(`*|${ref}`, label);
+    }
+  }
+
+  return map;
+}
+
 export function conciliar(
   dian: DianDoc[],
   mov: MovLine[],
@@ -857,6 +948,14 @@ export function conciliar(
 ): ConciliacionResult {
   const company = detectCompany(dian);
   const indexed = indexMov(mov);
+  const radianMap = extractRadianEventsMap(dian, company.nit);
+  const compByBase = new Map<string, IndexedLine[]>();
+  for (const item of indexed) {
+    if (!item.base) continue;
+    const arr = compByBase.get(item.base) || [];
+    arr.push(item);
+    compByBase.set(item.base, arr);
+  }
   const takenExact = new Set(
     dian.map((d) => compact(d.prefijo) + stripZeros(d.folio)).filter((k) => k.length > 3),
   );
@@ -920,6 +1019,44 @@ export function conciliar(
     const prioridad: "audit" | "secundario" =
       grupo === "Recibido" && !isNoise(doc) && !NOMINA.test(doc.tipo) ? "audit" : "secundario";
 
+    // Asociar eventos RADIAN reales provenientes de filas Application response o del estado DIAN
+    const cpNitForEvt = nitKey(cp.nit);
+    const pfKey = compact(doc.prefijo) + stripZeros(doc.folio);
+    const fOnlyKey = stripZeros(doc.folio);
+    const matchedEvents: string[] = [];
+    if (!isNoise(doc)) {
+      const fromExact =
+        (cpNitForEvt && pfKey ? radianMap.get(`${cpNitForEvt}|${pfKey}`) : undefined) ||
+        (cpNitForEvt && fOnlyKey ? radianMap.get(`${cpNitForEvt}|${fOnlyKey}`) : undefined) ||
+        (pfKey && pfKey.length >= 4 ? radianMap.get(`*|${pfKey}`) : undefined) ||
+        [];
+      for (const ev of fromExact) {
+        if (!matchedEvents.includes(ev)) matchedEvents.push(ev);
+      }
+      if (/aceptaci[oó]n\s+(expresa|t[aá]cita)/i.test(doc.estadoDian || "")) {
+        if (!matchedEvents.some((e) => /033|034|aceptaci/i.test(e))) {
+          matchedEvents.push("033/034 Aceptación registrada en DIAN");
+        }
+      } else if (/reclamo|rechazad/i.test(doc.estadoDian || "")) {
+        if (!matchedEvents.some((e) => /031|reclamo/i.test(e))) {
+          matchedEvents.push("031 Reclamo registrado en DIAN");
+        }
+      }
+    }
+
+    const fpNorm = (doc.formaPago || "").toLowerCase().trim();
+    const isDocContado =
+      fpNorm === "1" || fpNorm.includes("contado") || fpNorm.includes("efectivo") || fpNorm.includes("inmediato");
+    const radianStatus = isDocContado
+      ? "exento_contado"
+      : matchedEvents.some((e) => /031|reclamo/i.test(e))
+        ? "reclamada"
+        : matchedEvents.some((e) => /033|034|aceptaci/i.test(e)) || matchedEvents.length >= 2
+          ? "aceptada"
+          : matchedEvents.length === 1
+            ? "en_proceso"
+            : "sin_eventos";
+
     rows.push({
       id: `d-${i}-${(doc.cufe || String(i)).slice(0, 12)}`,
       estado,
@@ -933,6 +1070,7 @@ export function conciliar(
       nitContraparte: cp.nit,
       nombreContraparte: cp.nombre,
       iva: doc.iva || 0,
+      inc: doc.inc || 0,
       totalDian: doc.total || 0,
       totalSiigo: totalSiigo > 0 ? totalSiigo : (estado === "conciliado" ? doc.total || 0 : 0),
       diferencia: round2((doc.total || 0) - totalSiigo),
@@ -943,6 +1081,8 @@ export function conciliar(
       linked: [],
       alerta,
       formaPago: doc.formaPago || "",
+      eventosRadian: matchedEvents.length > 0 ? matchedEvents : undefined,
+      radianStatus: !isNoise(doc) ? radianStatus : undefined,
     });
   });
 
@@ -1403,11 +1543,26 @@ export function conciliar(
   const seenOrphan = new Set<string>();
   indexed.forEach((l, i) => {
     if (!l.base || usedBases.has(l.base)) return;
-    if (!/^[FPU]\s/.test(l.comprobante)) return;
+    const isClassicSiigo = /^[FPU]\s/.test(l.comprobante);
+    const compLinesOrphan = compByBase.get(l.base) || [l];
+    const isModernDocPrefix = /^(FC|FV|FVE|FAC|COM|CAU|NCC|NCE|DS|DSE)[\s\-_0-9]/i.test(l.comprobante);
+    const isOtherErpCausacion =
+      Boolean(l.origenSoftware && l.origenSoftware !== "siigo_pyme") &&
+      l.kind !== "pago" &&
+      l.kind !== "recaudo" &&
+      !/^(G|R|L|CE|RC|EGR|REC|PAG|CIE|DEP|NOM|AJU)[\s\-_0-9]/i.test(l.comprobante) &&
+      Boolean(l.nit || l.referencia) &&
+      compLinesOrphan.some((x) => /^(41|5|6|7|14|15|2205|2335)/.test(x.cuenta));
+
+    if (!isClassicSiigo && !isModernDocPrefix && !isOtherErpCausacion) return;
     if (seenOrphan.has(l.base)) return;
     seenOrphan.add(l.base);
 
-    const orphanAmt = Math.max(l.debito, l.credito);
+    const orphanAmt = Math.max(
+      l.debito,
+      l.credito,
+      ...compLinesOrphan.map((x) => Math.max(x.debito, x.credito)),
+    );
     const isNomina = /nomina|nómina|sueldo|salario|cesant|prima|vacaci/i.test(l.descripcion) || /^25/.test(l.cuenta);
     const isPublicEntity = /anla|autoridad\s+nacional|dian|alcald|gobernac/i.test(l.nombre) || l.nit === "900467239";
     const isUtility = /caribemar|afinia|aire|enel|epm|gases|acueducto/i.test(l.nombre);

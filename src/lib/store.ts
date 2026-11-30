@@ -10,7 +10,7 @@ import {
   saveReviews,
   saveSnapshot,
 } from "./reviews.ts";
-import { conciliar } from "./conciliar.ts";
+import { conciliar, inCola } from "./conciliar.ts";
 import { saveHistoryEntry, getHistoryEntries, getActiveUserKey, type HistoryEntry } from "./history-store.ts";
 import type { ConciliacionResult, DianDoc, MovLine } from "./types.ts";
 import {
@@ -92,6 +92,7 @@ type State = {
   toggleHideRevisados: () => void;
   setReview: (row: { cufe?: string; nitContraparte?: string; numero?: string; folio?: string }, patch: Partial<Review>) => void;
   markValidated: (row: { cufe?: string; nitContraparte?: string; numero?: string; folio?: string }, action: "validada" | "omitir") => void;
+  linkManualRow: (dianRowId: string, orphanRowId: string) => void;
   select: (id: string | null) => void;
   reset: () => void;
   restoreActiveSession: () => boolean;
@@ -467,6 +468,84 @@ export const useConciliacion = create<State>((set, get) => ({
           ? "Marcada. Cuando subas el movimiento actualizado, la volvemos a cruzar."
           : "Omitida en esta auditoría. Puedes ocultar las revisadas."
         : "Marca quitada",
+    });
+    autoPersist(get);
+  },
+  linkManualRow: (dianRowId, orphanRowId) => {
+    const current = get().result;
+    if (!current) return;
+    const dianRow = current.rows.find((r) => r.id === dianRowId && r.estado !== "solo_siigo");
+    const orphanRow = current.rows.find((r) => r.id === orphanRowId && r.estado === "solo_siigo");
+    if (!dianRow || !orphanRow) return;
+
+    const mergedHits = [...dianRow.hits, ...orphanRow.hits];
+    const nextSiigo = Math.round(((dianRow.hits.length ? dianRow.totalSiigo : 0) + orphanRow.totalSiigo) * 100) / 100;
+    const nextDiff = Math.round((dianRow.totalDian - nextSiigo) * 100) / 100;
+    const absDiff = Math.abs(nextDiff);
+    const tol = Math.max(5000, dianRow.totalDian * 0.08);
+    const nextEstado = absDiff <= tol ? "conciliado" : "diferencia";
+    const compRef = orphanRow.numero || orphanRow.comprobantes[0] || orphanRow.id;
+
+    const updatedDianRow: typeof dianRow = {
+      ...dianRow,
+      estado: nextEstado,
+      totalSiigo: nextSiigo,
+      diferencia: nextDiff,
+      hits: mergedHits,
+      comprobantes: [...new Set([...dianRow.comprobantes, ...orphanRow.comprobantes])],
+      matchVia: `Cruce manual (${compRef})`,
+      manualMatch: true,
+      alerta:
+        nextEstado === "conciliado"
+          ? `Vinculado manualmente con comprobante en libros (${compRef}).`
+          : `Vinculado manualmente con ${compRef}; persiste diferencia de valor frente a DIAN.`,
+    };
+
+    const nextRows = current.rows
+      .filter((r) => r.id !== orphanRowId)
+      .map((r) => (r.id === dianRowId ? updatedDianRow : r));
+    const orphanCompSet = new Set([orphanRow.numero, ...orphanRow.comprobantes].filter(Boolean));
+    const nextOrphans = current.orphans.filter((o) => !orphanCompSet.has(o.comprobante));
+
+    const op = nextRows.filter((r) => r.estado !== "no_aplica" && r.estado !== "solo_siigo");
+    const recibidos = op.filter((r) => r.prioridad === "audit");
+    const pendientesRec = recibidos.filter((r) => r.estado === "pendiente");
+    const conciliadosRec = recibidos.filter(
+      (r) => r.estado === "conciliado" || r.estado === "cruce_nc" || r.estado === "totalizado",
+    );
+    const totalizados = op.filter((r) => r.estado === "totalizado").length;
+    const colaRows = op.filter(inCola);
+
+    const nextResult: ConciliacionResult = {
+      ...current,
+      rows: nextRows,
+      orphans: nextOrphans,
+      totals: {
+        ...current.totals,
+        documentos: op.length,
+        recibidos: recibidos.length,
+        conciliados: op.filter((r) => r.estado === "conciliado").length,
+        totalizados,
+        pendientes: op.filter((r) => r.estado === "pendiente").length,
+        pendientesRecibidos: pendientesRec.length,
+        diferencias: op.filter((r) => r.estado === "diferencia").length,
+        duplicados: op.filter((r) => r.estado === "duplicado").length,
+        soloSiigo: nextOrphans.length,
+        valorPendiente: op.filter((r) => r.estado === "pendiente").reduce((s, r) => s + r.totalDian, 0),
+        valorPendienteRecibido: pendientesRec.reduce((s, r) => s + r.totalDian, 0),
+        valorDiferencia: op.filter((r) => r.estado === "diferencia").reduce((s, r) => s + Math.abs(r.diferencia), 0),
+        pctRecibidos: recibidos.length ? conciliadosRec.length / recibidos.length : 0,
+        pctConciliado: op.length ? (op.filter((r) => r.estado === "conciliado").length + totalizados) / op.length : 0,
+        cola: colaRows.length,
+        valorCola: colaRows.reduce((s, r) => s + Math.abs(r.totalDian), 0),
+      },
+    };
+
+    saveSnapshot(nextResult);
+    saveHistoryEntry(nextResult, get().dianName, get().movName, get().reviews, getActiveUserKey());
+    set({
+      result: nextResult,
+      toast: `✅ Factura ${dianRow.numero || ""} vinculada manualmente con ${compRef}.`,
     });
     autoPersist(get);
   },

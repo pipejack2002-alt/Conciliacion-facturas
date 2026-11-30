@@ -27,6 +27,8 @@ import {
   UserCheck,
 } from "lucide-react";
 import { syncUserHistoryWithCloud } from "@/lib/history-store";
+import { useConciliacion } from "@/lib/store";
+import { clearStoredBankSession } from "@/lib/bank-cache";
 
 interface TributoAuthContextValue {
   session: TributoAuthSession | null;
@@ -159,6 +161,8 @@ export function TributoAuthGuardian({ children }: TributoAuthGuardianProps) {
 
   const logout = () => {
     clearStoredSession();
+    useConciliacion.getState().reset();
+    void clearStoredBankSession();
     setSession(null);
     setError(null);
     setManualError(null);

@@ -19,8 +19,6 @@ import {
   ArrowUpDown,
   ArrowUp,
   ArrowDown,
-  ZoomIn,
-  ZoomOut,
   Layers,
 } from "lucide-react";
 import { formatMoneyExact, formatDate } from "@/lib/format";
@@ -41,6 +39,7 @@ import {
   type UniversalExtractPreview,
 } from "@/lib/conciliar-bancos-universal";
 import { readWorkbook, parseMovSheet } from "@/lib/parse-excel";
+import { useConciliacion } from "@/lib/store";
 import type { MovLine } from "@/lib/types";
 import { exportConciliacionBancariaXlsx } from "@/lib/export-bancos-excel";
 import { buildDemoConciliacionBancariaData } from "@/lib/demo-data";
@@ -80,27 +79,53 @@ function getCleanDescription(r: BankConciliacionRow): string {
   return r.descripcion || "—";
 }
 
+const UNIVERSAL_BANK_STORAGE_KEY = "conciliador_universal_bank_session_v1";
+
 export function ConciliacionUniversalBancosView({
   movLines,
   externalClearTrigger,
   onVaciar,
   onHasDataChange,
 }: ConciliacionUniversalBancosProps) {
+  const initialSaved = useMemo(() => {
+    if (typeof window === "undefined") return null;
+    try {
+      const raw = sessionStorage.getItem(UNIVERSAL_BANK_STORAGE_KEY);
+      return raw ? JSON.parse(raw) : null;
+    } catch {
+      return null;
+    }
+  }, []);
+
   // Estado del archivo de extracto
-  const [extractPreview, setExtractPreview] = useState<UniversalExtractPreview | null>(null);
-  const [selectedSubAccount, setSelectedSubAccount] = useState<string>("consolidado");
-  const [customExtractItems, setCustomExtractItems] = useState<BankExtractItem[] | null>(null);
-  const [extractFileName, setExtractFileName] = useState<string>("");
+  const [extractPreview, setExtractPreview] = useState<UniversalExtractPreview | null>(
+    () => initialSaved?.extractPreview ?? null,
+  );
+  const [selectedSubAccount, setSelectedSubAccount] = useState<string>(
+    () => initialSaved?.selectedSubAccount ?? "consolidado",
+  );
+  const [customExtractItems, setCustomExtractItems] = useState<BankExtractItem[] | null>(
+    () => initialSaved?.customExtractItems ?? null,
+  );
+  const [extractFileName, setExtractFileName] = useState<string>(
+    () => initialSaved?.extractFileName ?? "",
+  );
   const [isExtractLoading, setIsExtractLoading] = useState<boolean>(false);
   const [showColumnMapper, setShowColumnMapper] = useState<boolean>(false);
   const [actaModalOpen, setActaModalOpen] = useState<boolean>(false);
 
   // Mapeo actual de columnas (para Excel/CSV)
-  const [columnConfig, setColumnConfig] = useState<UniversalColumnMapping | null>(null);
+  const [columnConfig, setColumnConfig] = useState<UniversalColumnMapping | null>(
+    () => initialSaved?.columnConfig ?? null,
+  );
 
   // Estado de libros contables
-  const [customMovLines, setCustomMovLines] = useState<MovLine[] | null>(null);
-  const [customMovFileName, setCustomMovFileName] = useState<string>("");
+  const [customMovLines, setCustomMovLines] = useState<MovLine[] | null>(
+    () => initialSaved?.customMovLines ?? null,
+  );
+  const [customMovFileName, setCustomMovFileName] = useState<string>(
+    () => initialSaved?.customMovFileName ?? "",
+  );
   const [isMovLoading, setIsMovLoading] = useState<boolean>(false);
   const [isMovimientosVaciados, setIsMovimientosVaciados] = useState<boolean>(false);
 
@@ -123,8 +148,12 @@ export function ConciliacionUniversalBancosView({
   const lastAutoDetectedKeyRef = useRef<string>("");
 
   // Saldos iniciales
-  const [saldoInicialExtracto, setSaldoInicialExtracto] = useState<number>(0);
-  const [saldoInicialLibros, setSaldoInicialLibros] = useState<number>(0);
+  const [saldoInicialExtracto, setSaldoInicialExtracto] = useState<number>(
+    () => initialSaved?.saldoInicialExtracto ?? 0,
+  );
+  const [saldoInicialLibros, setSaldoInicialLibros] = useState<number>(
+    () => initialSaved?.saldoInicialLibros ?? 0,
+  );
 
   // Manejo formateado con separadores de miles y decimales para el Saldo Inicial
   const [saldoInputStr, setSaldoInputStr] = useState<string>(() =>
@@ -171,6 +200,9 @@ export function ConciliacionUniversalBancosView({
     lastAutoDetectedKeyRef.current = "";
     if (fileInputExtractRef.current) fileInputExtractRef.current.value = "";
     if (fileInputMovRef.current) fileInputMovRef.current.value = "";
+    try {
+      sessionStorage.removeItem(UNIVERSAL_BANK_STORAGE_KEY);
+    } catch {}
     onVaciar?.();
   }, [onVaciar]);
 
@@ -189,16 +221,6 @@ export function ConciliacionUniversalBancosView({
 
   // Fila expandida para auditoría detallada de comprobantes / lotes ACH
   const [expandedRowId, setExpandedRowId] = useState<string | null>(null);
-  const [expandedDescIds, setExpandedDescIds] = useState<Set<string>>(new Set());
-
-  const toggleDesc = (id: string) => {
-    setExpandedDescIds((prev) => {
-      const next = new Set(prev);
-      if (next.has(id)) next.delete(id);
-      else next.add(id);
-      return next;
-    });
-  };
 
   // Filtros de tabla
   const [tabFilter, setTabFilter] = useState<"todas" | "conciliado" | "banco_pend" | "transito">("todas");
@@ -368,9 +390,11 @@ export function ConciliacionUniversalBancosView({
       }
     } catch (err) {
       console.error("Error al procesar archivo de extracto universal:", err);
-      alert(
-        "No se pudo procesar el archivo de extracto bancario. Verifique que sea un PDF legible o un archivo Excel/CSV."
-      );
+      useConciliacion
+        .getState()
+        .flash(
+          "No se pudo procesar el archivo de extracto bancario. Verifique que sea un PDF legible o un archivo Excel/CSV.",
+        );
     } finally {
       setIsExtractLoading(false);
       if (fileInputExtractRef.current) fileInputExtractRef.current.value = "";
@@ -414,11 +438,11 @@ export function ConciliacionUniversalBancosView({
         setCustomMovLines(parsed);
         setIsMovimientosVaciados(false);
       } else {
-        alert("No se detectaron movimientos contables en el archivo seleccionado.");
+        useConciliacion.getState().flash("No se detectaron movimientos contables en el archivo seleccionado.");
       }
     } catch (err) {
       console.error("Error al procesar archivo contable auxiliar:", err);
-      alert("No se pudo leer el archivo Excel de movimientos contables.");
+      useConciliacion.getState().flash("No se pudo leer el archivo Excel de movimientos contables.");
     } finally {
       setIsMovLoading(false);
       if (fileInputMovRef.current) fileInputMovRef.current.value = "";
@@ -440,6 +464,41 @@ export function ConciliacionUniversalBancosView({
   useEffect(() => {
     onHasDataChange?.(hasUniversalData);
   }, [hasUniversalData, onHasDataChange]);
+
+  // Persistir sesión universal en sessionStorage para sobrevivir recargas F5
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    if (!hasUniversalData) return;
+    try {
+      sessionStorage.setItem(
+        UNIVERSAL_BANK_STORAGE_KEY,
+        JSON.stringify({
+          extractPreview,
+          selectedSubAccount,
+          customExtractItems,
+          extractFileName,
+          columnConfig,
+          customMovLines,
+          customMovFileName,
+          saldoInicialExtracto,
+          saldoInicialLibros,
+        }),
+      );
+    } catch {
+      // Ignore quota exceeded
+    }
+  }, [
+    hasUniversalData,
+    extractPreview,
+    selectedSubAccount,
+    customExtractItems,
+    extractFileName,
+    columnConfig,
+    customMovLines,
+    customMovFileName,
+    saldoInicialExtracto,
+    saldoInicialLibros,
+  ]);
 
   // Filas filtradas por tab y por texto de búsqueda
   const rowsFiltradas = useMemo(() => {

@@ -9,7 +9,44 @@ export interface PucAccountSuggestion {
   nombreIva: string;
   cuentaPasivo: string;
   nombrePasivo: string;
-  origen: "historial_tercero" | "regla_comercial" | "estandar";
+  cuentaReteFuente?: string;
+  nombreReteFuente?: string;
+  tarifaReteFuente?: number;
+  cuentaReteIca?: string;
+  nombreReteIca?: string;
+  tarifaReteIca?: number;
+  centroCosto?: string;
+  origen: "regla_aprendida" | "historial_tercero" | "regla_comercial" | "estandar";
+}
+
+const LEARNED_PUC_STORAGE_KEY = "conciliador_memoria_puc_proveedores_v1";
+
+export function loadLearnedPucRules(): Record<string, PucAccountSuggestion> {
+  if (typeof window === "undefined" || !window.localStorage) return {};
+  try {
+    const raw = window.localStorage.getItem(LEARNED_PUC_STORAGE_KEY);
+    return raw ? JSON.parse(raw) : {};
+  } catch {
+    return {};
+  }
+}
+
+export function saveLearnedPucRule(
+  companyNit: string,
+  supplierNit: string,
+  rule: Omit<PucAccountSuggestion, "origen">,
+): void {
+  if (typeof window === "undefined" || !window.localStorage) return;
+  const cKey = nitBase(companyNit) || "GLOBAL";
+  const sKey = nitBase(supplierNit);
+  if (!sKey) return;
+  try {
+    const map = loadLearnedPucRules();
+    map[`${cKey}__${sKey}`] = { ...rule, origen: "regla_aprendida" };
+    window.localStorage.setItem(LEARNED_PUC_STORAGE_KEY, JSON.stringify(map));
+  } catch {
+    // ignore storage quota errors
+  }
 }
 
 export interface BankEntityInfo {
@@ -55,6 +92,7 @@ function nitBase(nit: string): string {
 export function inferPucAccountForRow(
   row: Pick<ConciliacionRow, "nitContraparte" | "nombreContraparte" | "tipo" | "alerta">,
   movLines: MovLine[] = [],
+  companyNit: string = "",
 ): PucAccountSuggestion {
   const defaultIva = {
     cuentaIva: "24080326",
@@ -65,12 +103,26 @@ export function inferPucAccountForRow(
     nombrePasivo: "Proveedores Nacionales",
   };
 
-  // 1. Buscar en el historial contable del mismo proveedor (NIT) dentro del libro auxiliar cargado
   const targetNit = nitBase(row.nitContraparte || "");
+
+  // 0. Consultar Memoria Contable aprendida para este proveedor y empresa
+  if (targetNit && targetNit.length >= 5) {
+    const rules = loadLearnedPucRules();
+    const cKey = nitBase(companyNit) || "GLOBAL";
+    const learned = rules[`${cKey}__${targetNit}`] || rules[`GLOBAL__${targetNit}`];
+    if (learned) {
+      return learned;
+    }
+  }
+
+  // 1. Buscar en el historial contable del mismo proveedor (NIT) dentro del libro auxiliar cargado
   if (targetNit && targetNit.length >= 5 && movLines.length > 0) {
     const accountFreq = new Map<string, { count: number; nombre: string }>();
     let customPasivo: { cuenta: string; nombre: string } | null = null;
     let customIva: { cuenta: string; nombre: string } | null = null;
+    let customReteFuente: { cuenta: string; nombre: string; totalRet: number } | null = null;
+    let customReteIca: { cuenta: string; nombre: string; totalRet: number } | null = null;
+    let sumBaseGasto = 0;
 
     for (const m of movLines) {
       if (nitBase(m.nit) !== targetNit) continue;
@@ -87,6 +139,7 @@ export function inferPucAccountForRow(
           cur.nombre = m.cuentaNombre;
         }
         accountFreq.set(cta, cur);
+        if (m.debito > 0) sumBaseGasto += m.debito;
       } else if (/^2408/.test(cta) && !customIva) {
         customIva = {
           cuenta: cta,
@@ -97,11 +150,46 @@ export function inferPucAccountForRow(
           cuenta: cta,
           nombre: m.cuentaNombre || defaultPasivo.nombrePasivo,
         };
+      } else if (/^2365/.test(cta) && m.credito > 0) {
+        if (!customReteFuente) {
+          customReteFuente = {
+            cuenta: cta,
+            nombre: m.cuentaNombre || "Retención en la Fuente",
+            totalRet: m.credito,
+          };
+        } else {
+          customReteFuente.totalRet += m.credito;
+        }
+      } else if (/^2368/.test(cta) && m.credito > 0) {
+        if (!customReteIca) {
+          customReteIca = {
+            cuenta: cta,
+            nombre: m.cuentaNombre || "Impuesto de Industria y Comercio Retenido",
+            totalRet: m.credito,
+          };
+        } else {
+          customReteIca.totalRet += m.credito;
+        }
       }
     }
 
     if (accountFreq.size > 0) {
       const [bestCuenta, bestInfo] = [...accountFreq.entries()].sort((a, b) => b[1].count - a[1].count)[0];
+      let tarifaReteFuente: number | undefined;
+      if (customReteFuente && sumBaseGasto > 0) {
+        const rawRate = customReteFuente.totalRet / sumBaseGasto;
+        const standardRates = [0.01, 0.015, 0.02, 0.025, 0.035, 0.04, 0.06, 0.1, 0.11];
+        const closest = standardRates.find((sr) => Math.abs(sr - rawRate) <= 0.004);
+        if (closest) tarifaReteFuente = closest;
+      }
+      let tarifaReteIca: number | undefined;
+      if (customReteIca && sumBaseGasto > 0) {
+        const rawIca = customReteIca.totalRet / sumBaseGasto;
+        if (rawIca >= 0.001 && rawIca <= 0.02) {
+          tarifaReteIca = Math.round(rawIca * 100000) / 100000;
+        }
+      }
+
       return {
         cuentaGasto: bestCuenta,
         nombreGasto: bestInfo.nombre,
@@ -109,6 +197,20 @@ export function inferPucAccountForRow(
         nombreIva: customIva?.nombre || defaultIva.nombreIva,
         cuentaPasivo: customPasivo?.cuenta || defaultPasivo.cuentaPasivo,
         nombrePasivo: customPasivo?.nombre || defaultPasivo.nombrePasivo,
+        ...(customReteFuente && tarifaReteFuente
+          ? {
+              cuentaReteFuente: customReteFuente.cuenta,
+              nombreReteFuente: customReteFuente.nombre,
+              tarifaReteFuente,
+            }
+          : {}),
+        ...(customReteIca && tarifaReteIca
+          ? {
+              cuentaReteIca: customReteIca.cuenta,
+              nombreReteIca: customReteIca.nombre,
+              tarifaReteIca,
+            }
+          : {}),
         origen: "historial_tercero",
       };
     }

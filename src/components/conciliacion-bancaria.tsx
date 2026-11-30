@@ -11,6 +11,7 @@ import {
 } from "@/lib/conciliar-bancos";
 import { parseBankExtractFile, type ParsedBankExtractResult } from "@/lib/parse-bank-extract";
 import { readWorkbook, parseMovSheet } from "@/lib/parse-excel";
+import { useConciliacion } from "@/lib/store";
 import type { MovLine } from "@/lib/types";
 import confetti from "canvas-confetti";
 import { exportConciliacionBancariaXlsx, exportAsientoAjusteBancario } from "@/lib/export-bancos-excel";
@@ -76,8 +77,19 @@ export function ConciliacionBancariaView({ movLines }: { movLines: MovLine[] }) 
   // Saldos iniciales
   const [saldoInicialExtracto, setSaldoInicialExtracto] = useState<number>(() => initialBankSession?.saldoInicialExtracto ?? 0);
   const [saldoInicialLibros, setSaldoInicialLibros] = useState<number>(() => initialBankSession?.saldoInicialLibros ?? 0);
+  const [saldoLibrosIndependiente, setSaldoLibrosIndependiente] = useState<boolean>(() =>
+    Boolean(
+      initialBankSession &&
+      Math.abs((initialBankSession.saldoInicialLibros ?? 0) - (initialBankSession.saldoInicialExtracto ?? 0)) > 0.01,
+    ),
+  );
   const [saldoInputStr, setSaldoInputStr] = useState<string>(() =>
     formatMoneyExact(initialBankSession?.saldoInicialExtracto ?? 0).replace("$", "").trim()
+  );
+  const [saldoLibrosInputStr, setSaldoLibrosInputStr] = useState<string>(() =>
+    formatMoneyExact(initialBankSession?.saldoInicialLibros ?? initialBankSession?.saldoInicialExtracto ?? 0)
+      .replace("$", "")
+      .trim()
   );
 
   // Filtros de tabla
@@ -116,7 +128,9 @@ export function ConciliacionBancariaView({ movLines }: { movLines: MovLine[] }) 
     setCustomMovFileName("");
     setSaldoInicialExtracto(0);
     setSaldoInicialLibros(0);
+    setSaldoLibrosIndependiente(false);
     setSaldoInputStr("0,00");
+    setSaldoLibrosInputStr("0,00");
     setCuentaSeleccionada("todas");
     hasTriggeredConfettiRef.current = false;
     lastAutoDetectedKeyRef.current = "";
@@ -278,24 +292,50 @@ export function ConciliacionBancariaView({ movLines }: { movLines: MovLine[] }) 
     setSaldoInputStr(formatMoneyExact(saldoInicialExtracto).replace("$", "").trim());
   }, [saldoInicialExtracto]);
 
-  const handleSaldoChange = useCallback((val: string) => {
-    setSaldoInputStr(val);
+  useEffect(() => {
+    setSaldoLibrosInputStr(formatMoneyExact(saldoInicialLibros).replace("$", "").trim());
+  }, [saldoInicialLibros]);
+
+  const parseMoneyInput = (val: string): number => {
     const clean = val.replace(/\$/g, "").replace(/\s/g, "").trim();
+    const isNeg = clean.startsWith("-");
+    const absStr = isNeg ? clean.slice(1).trim() : clean;
     let num = 0;
-    if (clean.includes(",") && clean.includes(".")) {
-      num = parseFloat(clean.replace(/\./g, "").replace(",", ".")) || 0;
-    } else if (clean.includes(",")) {
-      num = parseFloat(clean.replace(",", ".")) || 0;
+    if (absStr.includes(",") && absStr.includes(".")) {
+      num = parseFloat(absStr.replace(/\./g, "").replace(",", ".")) || 0;
+    } else if (absStr.includes(",")) {
+      num = parseFloat(absStr.replace(",", ".")) || 0;
     } else {
-      num = parseFloat(clean) || 0;
+      num = parseFloat(absStr) || 0;
     }
-    setSaldoInicialExtracto(num);
-    setSaldoInicialLibros(num);
-  }, []);
+    return isNeg ? -num : num;
+  };
+
+  const handleSaldoChange = useCallback(
+    (val: string) => {
+      setSaldoInputStr(val);
+      const num = parseMoneyInput(val);
+      setSaldoInicialExtracto(num);
+      if (!saldoLibrosIndependiente) {
+        setSaldoInicialLibros(num);
+      }
+    },
+    [saldoLibrosIndependiente],
+  );
 
   const handleSaldoBlur = useCallback(() => {
     setSaldoInputStr(formatMoneyExact(saldoInicialExtracto).replace("$", "").trim());
   }, [saldoInicialExtracto]);
+
+  const handleSaldoLibrosChange = useCallback((val: string) => {
+    setSaldoLibrosInputStr(val);
+    setSaldoLibrosIndependiente(true);
+    setSaldoInicialLibros(parseMoneyInput(val));
+  }, []);
+
+  const handleSaldoLibrosBlur = useCallback(() => {
+    setSaldoLibrosInputStr(formatMoneyExact(saldoInicialLibros).replace("$", "").trim());
+  }, [saldoInicialLibros]);
 
   // Auto-seleccionar cuenta contable inteligente SOLO cuando se carga un nuevo extracto
   useEffect(() => {
@@ -351,6 +391,26 @@ export function ConciliacionBancariaView({ movLines }: { movLines: MovLine[] }) 
       );
       if (matchBan) {
         setCuentaSeleccionada(matchBan.cuenta);
+        return;
+      }
+    }
+
+    const bankMatchers: Partial<Record<string, RegExp>> = {
+      bancolombia: /bancolombia/i,
+      davivienda: /davivienda/i,
+      banco_bogota: /bogot[aá]/i,
+      bbva: /\bbbva\b/i,
+      occidente: /occidente/i,
+      av_villas: /av\s*villas/i,
+      colpatria: /colpatria|scotiabank/i,
+      itau: /\bita[uú]\b/i,
+      nequi: /\bnequi\b/i,
+    };
+    const rx = bankMatchers[extractoMeta.bancoId];
+    if (rx) {
+      const matchAccount = availableAccounts.find((a) => rx.test(a.cuentaNombre));
+      if (matchAccount) {
+        setCuentaSeleccionada(matchAccount.cuenta);
         return;
       }
     }
@@ -536,7 +596,7 @@ export function ConciliacionBancariaView({ movLines }: { movLines: MovLine[] }) 
       setIsDemoMode(false);
     } catch (err: any) {
       console.error("Error al procesar extracto bancario:", err);
-      alert(err.message || "Error al procesar el archivo del extracto bancario.");
+      useConciliacion.getState().flash(err.message || "Error al procesar el archivo del extracto bancario.");
     } finally {
       setIsExtractoLoading(false);
       if (fileInputExtractoRef.current) fileInputExtractoRef.current.value = "";
@@ -561,11 +621,11 @@ export function ConciliacionBancariaView({ movLines }: { movLines: MovLine[] }) 
         setIsMovimientosVaciados(false);
         setIsDemoMode(false);
       } else {
-        alert("No se detectaron movimientos contables en el archivo Excel seleccionado.");
+        useConciliacion.getState().flash("No se detectaron movimientos contables en el archivo Excel seleccionado.");
       }
     } catch (err: any) {
       console.error("Error al procesar libro contable:", err);
-      alert("No se pudo leer el archivo Excel de movimientos contables.");
+      useConciliacion.getState().flash("No se pudo leer el archivo Excel de movimientos contables.");
     } finally {
       setIsMovLoading(false);
       if (fileInputMovRef.current) fileInputMovRef.current.value = "";
@@ -699,6 +759,9 @@ export function ConciliacionBancariaView({ movLines }: { movLines: MovLine[] }) 
         saldoInputStr={saldoInputStr}
         onSaldoChange={handleSaldoChange}
         onSaldoBlur={handleSaldoBlur}
+        saldoLibrosInputStr={saldoLibrosInputStr}
+        onSaldoLibrosChange={handleSaldoLibrosChange}
+        onSaldoLibrosBlur={handleSaldoLibrosBlur}
       />
 
       {/* 4. Franja Ejecutiva de Conceptos Bancarios (GMF, Comisiones, Rendimientos, Lotes ACH) */}

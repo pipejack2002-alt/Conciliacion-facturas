@@ -12,11 +12,13 @@ export type DianDoc = {
   nitReceptor: string;
   nombreReceptor: string;
   iva: number;
+  inc?: number;
   total: number;
   estadoDian: string;
   grupo: string;
   formaPago?: string;
   medioPago?: string;
+  docReferencia?: string;
 };
 
 export type MovLine = {
@@ -43,6 +45,11 @@ export type SoftwareProfileId =
   | "helisa"
   | "alegra"
   | "loggro"
+  | "siesa"
+  | "contai"
+  | "novasoft"
+  | "conta_pyme"
+  | "odoo"
   | "sap"
   | "custom";
 
@@ -107,6 +114,15 @@ export type LinkedDoc = {
   total: number;
 };
 
+export type RadianEventCode = "030" | "031" | "032" | "033" | "034";
+
+export type RadianComplianceStatus =
+  | "exento_contado"
+  | "aceptada"
+  | "en_proceso"
+  | "reclamada"
+  | "sin_eventos";
+
 export type ConciliacionRow = {
   id: string;
   estado: EstadoConciliacion;
@@ -120,6 +136,7 @@ export type ConciliacionRow = {
   nitContraparte: string;
   nombreContraparte: string;
   iva: number;
+  inc?: number;
   totalDian: number;
   totalSiigo: number;
   diferencia: number;
@@ -130,6 +147,9 @@ export type ConciliacionRow = {
   linked: LinkedDoc[];
   alerta: string;
   formaPago?: string;
+  eventosRadian?: string[];
+  radianStatus?: RadianComplianceStatus;
+  manualMatch?: boolean;
 };
 
 export type OrphanMov = {
