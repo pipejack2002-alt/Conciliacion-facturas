@@ -11,6 +11,7 @@ import { conciliar } from "./conciliar.ts";
 import { getTaxInsight } from "./tax-insights.ts";
 import { parseTextBankExtract } from "./parse-bank-extract.ts";
 import { generateFiscalSupportPdfBytes } from "./fiscal-support-pdf.ts";
+import { unlockDianPdfFastNative } from "./dian-pdf-unlocker.ts";
 import type { DianDoc, MovLine } from "./types.ts";
 
 describe("Nuevas Mejoras Integrales: XML UBL 2.1, Módulo 11, Multi-ERP, RADIAN y Multibanco", () => {
@@ -292,7 +293,7 @@ describe("Nuevas Mejoras Integrales: XML UBL 2.1, Módulo 11, Multi-ERP, RADIAN 
     assert.equal(parsed.saldoFinal, 8484000);
   });
 
-  it("genera soporte fiscal PDF vectorial seleccionable (%PDF-1.4) con CUFE y asiento PUC", () => {
+  it("genera soporte fiscal PDF vectorial seleccionable (%PDF-1.4) con CUFE y asiento PUC", async () => {
     const dianDocs: DianDoc[] = [
       {
         tipo: "Factura electrónica",
@@ -321,5 +322,17 @@ describe("Nuevas Mejoras Integrales: XML UBL 2.1, Módulo 11, Multi-ERP, RADIAN 
     const fullAscii = new TextDecoder("latin1").decode(pdfBytes);
     assert.ok(fullAscii.includes("POLS-482565"));
     assert.ok(fullAscii.includes("73e20e72b89d982dd547d0abe5191516cea94efc920bb807fd71c30000112233"));
+
+    // También verifica que unlockDianPdfFastNative identifique la factura por el CUFE en el nombre {CUFE}.pdf
+    const fast = await unlockDianPdfFastNative({
+      pdfBuffer: pdfBytes,
+      originalFileName: "73e20e72b89d982dd547d0abe5191516cea94efc920bb807fd71c30000112233.pdf",
+      companyNit: "800148462",
+      allRows: res.rows,
+      candidates: [],
+      includeSinClaveSuffix: true,
+    });
+    assert.equal(fast.matchedCufe, "73e20e72b89d982dd547d0abe5191516cea94efc920bb807fd71c30000112233");
+    assert.equal(fast.item.unlockedFileName, "POLS-482565_EVIMERIA_PM_S_A_S_SIN_CLAVE.pdf");
   });
 });
