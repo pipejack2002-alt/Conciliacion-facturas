@@ -326,10 +326,16 @@ export async function extractXmlTextsFromZipBuffer(
 }
 
 const pendingUploadedZipPdfs: Array<{ fileName: string; pdfBytes: Uint8Array }> = [];
+const pendingUploadedXmls: string[] = [];
 
 export function consumePendingUploadedDianPdfs(): Array<{ fileName: string; pdfBytes: Uint8Array }> {
   if (pendingUploadedZipPdfs.length === 0) return [];
   return pendingUploadedZipPdfs.splice(0, pendingUploadedZipPdfs.length);
+}
+
+export function consumePendingUploadedDianXmls(): string[] {
+  if (pendingUploadedXmls.length === 0) return [];
+  return pendingUploadedXmls.splice(0, pendingUploadedXmls.length);
 }
 
 /**
@@ -342,7 +348,10 @@ export async function parseDianXmlOrZipFile(file: File): Promise<DianDoc[]> {
   if (lower.endsWith(".xml")) {
     const text = await file.text();
     const parsed = parseSingleDianXml(text);
-    if (parsed) docs.push(parsed);
+    if (parsed) {
+      docs.push(parsed);
+      if (pendingUploadedXmls.length < 400) pendingUploadedXmls.push(text);
+    }
     return docs;
   }
 
@@ -351,7 +360,10 @@ export async function parseDianXmlOrZipFile(file: File): Promise<DianDoc[]> {
     const xmlList = await extractXmlTextsFromZipBuffer(buf);
     for (const xml of xmlList) {
       const parsed = parseSingleDianXml(xml);
-      if (parsed) docs.push(parsed);
+      if (parsed) {
+        docs.push(parsed);
+        if (pendingUploadedXmls.length < 400) pendingUploadedXmls.push(xml);
+      }
     }
   }
 

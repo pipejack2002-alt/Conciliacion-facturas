@@ -12,6 +12,11 @@ import { getTaxInsight } from "./tax-insights.ts";
 import { parseTextBankExtract } from "./parse-bank-extract.ts";
 import { generateFiscalSupportPdfBytes } from "./fiscal-support-pdf.ts";
 import { unlockDianPdfFastNative } from "./dian-pdf-unlocker.ts";
+import { parseDianUblInvoiceDetail } from "./parse-dian-ubl-detail.ts";
+import { generateUblInvoicePdfBytes } from "./ubl-invoice-pdf.ts";
+import { extractPkcs12Credentials, buildSignedDianSoapEnvelope } from "./dian-soap-server.ts";
+import { resolveImapHostForEmail } from "./dian-imap-server.ts";
+import forge from "node-forge";
 import type { DianDoc, MovLine } from "./types.ts";
 
 describe("Nuevas Mejoras Integrales: XML UBL 2.1, Módulo 11, Multi-ERP, RADIAN y Multibanco", () => {
@@ -334,5 +339,128 @@ describe("Nuevas Mejoras Integrales: XML UBL 2.1, Módulo 11, Multi-ERP, RADIAN 
     });
     assert.equal(fast.matchedCufe, "73e20e72b89d982dd547d0abe5191516cea94efc920bb807fd71c30000112233");
     assert.equal(fast.item.unlockedFileName, "POLS-482565_EVIMERIA_PM_S_A_S_SIN_CLAVE.pdf");
+  });
+
+  it("extrae ítems UBL 2.1, sugiere cuenta PUC por detalle de compra y genera Representación Gráfica PDF", () => {
+    const ublXml = `<?xml version="1.0" encoding="UTF-8"?>
+      <Invoice xmlns="urn:oasis:names:specification:ubl:schema:xsd:Invoice-2"
+               xmlns:cbc="urn:oasis:names:specification:ubl:schema:xsd:CommonBasicComponents-2"
+               xmlns:cac="urn:oasis:names:specification:ubl:schema:xsd:CommonAggregateComponents-2"
+               xmlns:sts="dian:gov:co:facturaelectronica:Structures-2-1">
+        <UBLExtensions>
+          <UBLExtension>
+            <ExtensionContent>
+              <sts:DianExtensions>
+                <sts:InvoiceControl>
+                  <sts:InvoiceAuthorization>18764000001234</sts:InvoiceAuthorization>
+                  <sts:AuthorizationPeriod>
+                    <cbc:StartDate>2026-01-01</cbc:StartDate>
+                    <cbc:EndDate>2027-01-01</cbc:EndDate>
+                  </sts:AuthorizationPeriod>
+                  <sts:AuthorizedInvoices>
+                    <sts:Prefix>FE</sts:Prefix>
+                    <sts:From>1</sts:From>
+                    <sts:To>50000</sts:To>
+                  </sts:AuthorizedInvoices>
+                </sts:InvoiceControl>
+                <sts:QRCode>https://catalogo-vpfe.dian.gov.co/document/searchqr?documentkey=cufe999888777666555444333222111000</sts:QRCode>
+              </sts:DianExtensions>
+            </ExtensionContent>
+          </UBLExtension>
+        </UBLExtensions>
+        <cbc:ID>FE1020</cbc:ID>
+        <cbc:UUID>cufe999888777666555444333222111000</cbc:UUID>
+        <cbc:IssueDate>2026-10-18</cbc:IssueDate>
+        <cac:PaymentMeans><cbc:ID>1</cbc:ID></cac:PaymentMeans>
+        <cac:AccountingSupplierParty>
+          <cac:Party>
+            <cac:PartyTaxScheme>
+              <cbc:RegistrationName>RESTAURANTE EL CORRAL GOURMET SAS</cbc:RegistrationName>
+              <cbc:CompanyID schemeID="4">800222333</cbc:CompanyID>
+            </cac:PartyTaxScheme>
+          </cac:Party>
+        </cac:AccountingSupplierParty>
+        <cac:AccountingCustomerParty>
+          <cac:Party>
+            <cac:PartyTaxScheme>
+              <cbc:RegistrationName>CI CARBONES DE SANTANDER SAS</cbc:RegistrationName>
+              <cbc:CompanyID schemeID="2">800148462</cbc:CompanyID>
+            </cac:PartyTaxScheme>
+          </cac:Party>
+        </cac:AccountingCustomerParty>
+        <cac:TaxTotal>
+          <cbc:TaxAmount>8000.00</cbc:TaxAmount>
+          <cac:TaxSubtotal>
+            <cbc:TaxableAmount>100000.00</cbc:TaxableAmount>
+            <cbc:TaxAmount>8000.00</cbc:TaxAmount>
+            <cac:TaxCategory>
+              <cbc:Percent>8.00</cbc:Percent>
+              <cac:TaxScheme><cbc:ID>04</cbc:ID><cbc:Name>INC</cbc:Name></cac:TaxScheme>
+            </cac:TaxCategory>
+          </cac:TaxSubtotal>
+        </cac:TaxTotal>
+        <cac:LegalMonetaryTotal>
+          <cbc:LineExtensionAmount>100000.00</cbc:LineExtensionAmount>
+          <cbc:PayableAmount>108000.00</cbc:PayableAmount>
+        </cac:LegalMonetaryTotal>
+        <cac:InvoiceLine>
+          <cbc:ID>1</cbc:ID>
+          <cbc:InvoicedQuantity unitCode="EA">2</cbc:InvoicedQuantity>
+          <cbc:LineExtensionAmount>100000.00</cbc:LineExtensionAmount>
+          <cac:Item><cbc:Description>ALMUERZO EJECUTIVO GERENCIA</cbc:Description></cac:Item>
+          <cac:Price><cbc:PriceAmount>50000.00</cbc:PriceAmount></cac:Price>
+        </cac:InvoiceLine>
+      </Invoice>`;
+
+    const detail = parseDianUblInvoiceDetail(ublXml);
+    assert.ok(detail);
+    assert.equal(detail.id, "FE1020");
+    assert.equal(detail.lines.length, 1);
+    assert.equal(detail.lines[0].description, "ALMUERZO EJECUTIVO GERENCIA");
+    assert.equal(detail.incTotal, 8000);
+    assert.equal(detail.suggestedPuc.cuentaGasto, "51956001");
+    assert.ok(detail.suggestedPuc.alertaContable?.includes("Impoconsumo"));
+
+    const pdfBytes = generateUblInvoicePdfBytes(detail);
+    const pdfText = new TextDecoder("latin1").decode(pdfBytes);
+    assert.ok(pdfText.startsWith("%PDF-1.4"));
+    assert.ok(pdfText.includes("ALMUERZO EJECUTIVO GERENCIA"));
+    assert.ok(pdfText.includes("51956001"));
+  });
+
+  it("extrae credenciales PKCS#12 (.p12), firma sobre SOAP WS-Security DIAN y resuelve hosts IMAP", () => {
+    const keys = forge.pki.rsa.generateKeyPair(1024);
+    const cert = forge.pki.createCertificate();
+    cert.publicKey = keys.publicKey;
+    cert.serialNumber = "01";
+    cert.validity.notBefore = new Date();
+    cert.validity.notAfter = new Date(Date.now() + 86400_000);
+    const attrs = [{ name: "commonName", value: "TRIBUTOAPP PRUEBA SAS" }];
+    cert.setSubject(attrs);
+    cert.setIssuer(attrs);
+    cert.sign(keys.privateKey, forge.md.sha256.create());
+
+    const p12Asn1 = forge.pkcs12.toPkcs12Asn1(keys.privateKey, [cert], "ClavePrueba2026");
+    const p12Der = forge.asn1.toDer(p12Asn1).getBytes();
+    const p12Base64 = forge.util.encode64(p12Der);
+
+    const extracted = extractPkcs12Credentials(p12Base64, "ClavePrueba2026");
+    assert.equal(extracted.subjectName, "TRIBUTOAPP PRUEBA SAS");
+    assert.ok(extracted.certDerBase64.length > 100);
+
+    const envelope = buildSignedDianSoapEnvelope({
+      action: "http://wcf.dian.colombia/IWcfDianCustomerServices/GetXmlByDocumentKey",
+      endpointUrl: "https://vpfe.dian.gov.co/WcfDianCustomerServices.svc",
+      bodyInnerXml: "<wcf:GetXmlByDocumentKey><wcf:trackId>abc12345</wcf:trackId></wcf:GetXmlByDocumentKey>",
+      certDerBase64: extracted.certDerBase64,
+      privateKeyPem: extracted.privateKeyPem,
+    });
+    assert.ok(envelope.includes("wsse:BinarySecurityToken"));
+    assert.ok(envelope.includes("ds:SignatureValue"));
+    assert.ok(envelope.includes("GetXmlByDocumentKey"));
+
+    assert.equal(resolveImapHostForEmail("facturas@gmail.com"), "imap.gmail.com");
+    assert.equal(resolveImapHostForEmail("compras@outlook.com"), "outlook.office365.com");
+    assert.equal(resolveImapHostForEmail("contabilidad@miempresa.co"), "imap.miempresa.co");
   });
 });

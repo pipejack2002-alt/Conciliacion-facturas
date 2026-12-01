@@ -10,6 +10,7 @@ import { exportWorldOfficeTemplateXlsx } from "@/lib/export-worldoffice";
 import { exportHelisaTemplateXlsx } from "@/lib/export-helisa";
 import { exportExtraErpTemplateXlsx } from "@/lib/export-multi-erp";
 import { buildDianQrDirectUrl, getNitSinDv } from "@/lib/dian-pdf-unlocker";
+import type { UblInvoiceDetail } from "@/lib/parse-dian-ubl-detail";
 import type { ConciliacionRow } from "@/lib/types";
 import { cn } from "@/lib/cn";
 import { CopyButton, Field } from "./board-utils";
@@ -23,6 +24,7 @@ export function DetailDrawer({
   onDirectDownloadPdf,
   isDownloadingPdf,
   isPdfUnlocked,
+  ublDetail,
 }: {
   row: ConciliacionRow;
   onClose: () => void;
@@ -32,6 +34,7 @@ export function DetailDrawer({
   onDirectDownloadPdf?: (row: ConciliacionRow) => void;
   isDownloadingPdf?: boolean;
   isPdfUnlocked?: boolean;
+  ublDetail?: UblInvoiceDetail;
 }) {
   const review = useConciliacion((s) => reviewOf(s.reviews, row));
   const setReview = useConciliacion((s) => s.setReview);
@@ -253,6 +256,86 @@ export function DetailDrawer({
             </div>
           </div>
         ) : null}
+
+        {/* Detalle de Ítems Comprados extraído del XML Oficial UBL 2.1 (Web Service SOAP DIAN / Buzón) */}
+        {ublDetail && ublDetail.lines.length > 0 && (
+          <div className="mt-4 rounded-xl border border-emerald-500/35 bg-emerald-500/5 p-3.5 text-xs shadow-xs space-y-2.5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="font-bold text-ink flex items-center gap-1.5">
+                <ShieldCheck className="size-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
+                <span>Detalle de Ítems Facturados (XML Oficial UBL 2.1)</span>
+              </div>
+              <span className="rounded-full bg-emerald-500/15 px-2 py-0.5 text-[10px] font-bold text-emerald-700 dark:text-emerald-300">
+                {ublDetail.lines.length} {ublDetail.lines.length === 1 ? "línea" : "líneas"}
+              </span>
+            </div>
+
+            {ublDetail.suggestedPuc.alertaContable && (
+              <div className="rounded-lg border border-amber-500/40 bg-amber-500/10 px-2.5 py-2 text-[11px] font-medium text-amber-900 dark:text-amber-200">
+                {ublDetail.suggestedPuc.alertaContable}
+              </div>
+            )}
+
+            <div className="overflow-x-auto rounded-lg border border-line bg-bg-surface">
+              <table className="w-full text-[11px]">
+                <thead>
+                  <tr className="border-b border-line bg-bg-subtle/60 text-left text-[10px] font-bold uppercase tracking-wider text-ink-muted">
+                    <th className="px-2.5 py-1.5">Descripción del Producto / Servicio</th>
+                    <th className="px-2 py-1.5 text-right">Cant.</th>
+                    <th className="px-2 py-1.5 text-right">Imp.</th>
+                    <th className="px-2.5 py-1.5 text-right">Subtotal</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-line">
+                  {ublDetail.lines.slice(0, 12).map((ln, idx) => (
+                    <tr key={`${ln.lineNumber}-${idx}`}>
+                      <td className="px-2.5 py-1.5 text-ink font-medium">{ln.description}</td>
+                      <td className="px-2 py-1.5 text-right font-mono text-ink-muted">{ln.quantity}</td>
+                      <td className="px-2 py-1.5 text-right font-mono text-ink-muted">
+                        {ln.taxRate > 0
+                          ? `${ln.taxSchemeId === "04" ? "INC" : "IVA"} ${ln.taxRate}%`
+                          : "0%"}
+                      </td>
+                      <td className="px-2.5 py-1.5 text-right font-mono font-semibold text-ink">
+                        {formatMoneyExact(ln.lineSubtotal)}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+
+            {pucSuggestion &&
+              row.nitContraparte &&
+              pucSuggestion.cuentaGasto !== ublDetail.suggestedPuc.cuentaGasto && (
+                <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+                  <span className="text-[11px] text-ink-muted">
+                    Sugerencia por ítems:{" "}
+                    <strong className="font-mono text-ink">{ublDetail.suggestedPuc.cuentaGasto}</strong> ·{" "}
+                    {ublDetail.suggestedPuc.nombreGasto}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      saveLearnedPucRule(result?.company.nit || "", row.nitContraparte, {
+                        ...pucSuggestion,
+                        cuentaGasto: ublDetail.suggestedPuc.cuentaGasto,
+                        nombreGasto: ublDetail.suggestedPuc.nombreGasto,
+                      });
+                      setPucVersion((v) => v + 1);
+                      flash(
+                        `Cuenta PUC actualizada a ${ublDetail.suggestedPuc.cuentaGasto} según detalle real del XML.`,
+                      );
+                    }}
+                    className="inline-flex items-center gap-1 rounded-lg bg-teal px-2.5 py-1 text-[11px] font-bold text-white hover:bg-teal-deep transition cursor-pointer"
+                  >
+                    <Check className="size-3" />
+                    <span>Aplicar PUC por Ítems</span>
+                  </button>
+                </div>
+              )}
+          </div>
+        )}
 
         {/* Asiento Contable Sugerido (Partida Doble PUC) */}
         {pucSuggestion && (() => {

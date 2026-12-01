@@ -9,10 +9,12 @@ import {
   FileSpreadsheet,
   FolderOpen,
   FolderSync,
-  KeyRound,
+  Loader2,
+  Mail,
   PackageCheck,
   Printer,
   Search,
+  ShieldCheck,
   Users,
   X,
   Award,
@@ -35,9 +37,21 @@ import { exportWorldOfficeTemplateXlsx } from "@/lib/export-worldoffice";
 import { exportHelisaTemplateXlsx } from "@/lib/export-helisa";
 import { exportExtraErpTemplateXlsx, type ExtraErpFormat } from "@/lib/export-multi-erp";
 import { getTaxInsight } from "@/lib/tax-insights";
-import { downloadDianInvoiceServerFn, extractDianAuthUrlFromInput } from "@/lib/dian-token-server";
+import { downloadDianInvoiceViaSoapServerFn } from "@/lib/dian-soap-server";
+import { syncImapInvoicesServerFn } from "@/lib/dian-imap-server";
+import { parseDianUblInvoiceDetail, type UblInvoiceDetail } from "@/lib/parse-dian-ubl-detail";
+import { generateUblInvoicePdfBytes } from "@/lib/ubl-invoice-pdf";
+import {
+  loadCompanyDianCert,
+  saveCompanyDianCert,
+  deleteCompanyDianCert,
+  loadCompanyImapConfig,
+  saveCompanyImapConfig,
+  type StoredCompanyDianCert,
+  type StoredCompanyImapConfig,
+} from "@/lib/dian-cert-store";
 import { downloadFiscalSupportPdf } from "@/lib/fiscal-support-pdf";
-import { consumePendingUploadedDianPdfs } from "@/lib/parse-dian-xml";
+import { consumePendingUploadedDianPdfs, consumePendingUploadedDianXmls } from "@/lib/parse-dian-xml";
 import { loadPersistedWatchDirHandle, savePersistedWatchDirHandle } from "@/lib/watch-folder-store";
 import { DianDirectConnectModal } from "./board/dian-direct-connect-modal";
 import {
@@ -150,20 +164,14 @@ export function ResultBoard() {
   const [showShortcutsHelp, setShowShortcutsHelp] = useState(false);
   const searchInputRef = useRef<HTMLInputElement>(null);
 
-  // Descarga directa y auto-desbloqueo de PDFs DIAN integrado en el tablero
-  const [dianTokenUrl, setDianTokenUrl] = useState<string>(() => {
-    if (typeof window === "undefined") return "";
-    try {
-      return sessionStorage.getItem("conciliador_dian_auth_token_url_v1") || "";
-    } catch {
-      return "";
-    }
-  });
-  const [showTokenBar, setShowTokenBar] = useState(false);
+  // Conexión Directa Web Service SOAP DIAN (.p12), Buzón Recepción Correo (IMAP) y Carpeta Auto-Desbloqueo
+  const [savedCert, setSavedCert] = useState<StoredCompanyDianCert | null>(null);
+  const [savedImap, setSavedImap] = useState<StoredCompanyImapConfig | null>(null);
+  const [syncingImapGlobal, setSyncingImapGlobal] = useState(false);
   const [connectModalState, setConnectModalState] = useState<{
-    row: ConciliacionRow;
+    row?: ConciliacionRow | null;
+    initialTab?: "soap_p12" | "imap_mail" | "local_tools";
     diagnosticMessage?: string | null;
-    gatedByCloudflare?: boolean;
   } | null>(null);
   const [watchDirHandle, setWatchDirHandle] = useState<any | null>(null);
   const [watchDirName, setWatchDirName] = useState<string>("");
@@ -171,6 +179,7 @@ export function ResultBoard() {
   const [boardDragOver, setBoardDragOver] = useState(false);
   const [downloadingIds, setDownloadingIds] = useState<Set<string>>(new Set());
   const [unlockedByCufe, setUnlockedByCufe] = useState<Record<string, UnlockedDianPdfResult>>({});
+  const [ublDetailByCufe, setUblDetailByCufe] = useState<Record<string, UblInvoiceDetail>>({});
   const processedWatchFilesRef = useRef<Set<string>>(new Set());
   const pendingDeleteLockedRef = useRef<Set<string>>(new Set());
   const lastRequestedRowRef = useRef<ConciliacionRow | null>(null);
@@ -225,6 +234,24 @@ export function ResultBoard() {
     },
     [result, watchDirHandle],
   );
+
+  // Cargar Certificado .p12 y Buzón IMAP recordados localmente para el NIT de la empresa actual
+  useEffect(() => {
+    if (!result?.company.nit) return;
+    let cancelled = false;
+    (async () => {
+      const [cert, imap] = await Promise.all([
+        loadCompanyDianCert(result.company.nit),
+        loadCompanyImapConfig(result.company.nit),
+      ]);
+      if (cancelled) return;
+      setSavedCert(cert);
+      setSavedImap(imap);
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [result?.company.nit]);
 
   // Recuperar carpeta vigilada guardada en IndexedDB de sesiones anteriores
   useEffect(() => {
@@ -378,15 +405,47 @@ export function ResultBoard() {
     };
   }, [watchDirHandle, watchDirName, result, allSessionPasswords, saveUnlockedItemToBoard, flash]);
 
-  // Si el usuario subió paquetes .ZIP de la DIAN en la pantalla inicial que traían PDFs con clave adentro, desbloquearlos al instante
+  // Si el usuario subió archivos .XML o paquetes .ZIP de la DIAN en la pantalla inicial, extraer detalle de ítems UBL 2.1 y PDFs sin clave
   useEffect(() => {
     if (!result) return;
     const pendingZipPdfs = consumePendingUploadedDianPdfs();
-    if (pendingZipPdfs.length === 0) return;
+    const pendingXmls = consumePendingUploadedDianXmls();
+    if (pendingZipPdfs.length === 0 && pendingXmls.length === 0) return;
 
     let cancelled = false;
     (async () => {
-      let count = 0;
+      let pdfCount = 0;
+
+      // 1. Procesar XMLs UBL 2.1 subidos directamente (extrae ítems y genera PDF vectorial si no venía PDF adjunto)
+      for (const xmlStr of pendingXmls) {
+        if (cancelled) break;
+        const detail = parseDianUblInvoiceDetail(xmlStr);
+        if (!detail || !detail.cufe) continue;
+        const cufeKey = detail.cufe.toLowerCase();
+        setUblDetailByCufe((prev) => ({ ...prev, [cufeKey]: detail }));
+
+        const genBytes = generateUblInvoicePdfBytes(detail);
+        const ublName = `${detail.id || "Factura_DIAN"}_UBL_SIN_CLAVE.pdf`;
+        await saveUnlockedItemToBoard(
+          {
+            fileName: ublName,
+            unlockedFileName: ublName,
+            unlockedPdfBytes: genBytes,
+            wasEncrypted: false,
+            matchedPassword: null,
+            matchedSourceLabel: "XML Oficial UBL 2.1",
+            pageCount: 1,
+            previewDataUrls: [],
+            extractedText: detail.cufe,
+            extractedLines: [],
+          },
+          detail.cufe,
+          false,
+        );
+        pdfCount++;
+      }
+
+      // 2. Si el .ZIP también traía el PDF original del proveedor, este reemplaza al generado conservando el detalle de ítems UBL
       for (const entry of pendingZipPdfs) {
         if (cancelled) break;
         try {
@@ -399,13 +458,14 @@ export function ResultBoard() {
             includeSinClaveSuffix: true,
           });
           await saveUnlockedItemToBoard(fast.item, fast.matchedCufe, false);
-          count++;
+          pdfCount++;
         } catch {
           // ignorar entradas corruptas
         }
       }
-      if (count > 0 && !cancelled) {
-        flash(`${count} factura(s) PDF extraídas del paquete .ZIP y desbloqueadas listas para descarga en 1 clic.`);
+
+      if (pdfCount > 0 && !cancelled) {
+        flash(`${pdfCount} documento(s) listos con PDF sin contraseña y detalle UBL 2.1 para descarga en 1 clic.`);
       }
     })();
 
@@ -552,40 +612,118 @@ export function ResultBoard() {
     [watchDirHandle, watchDirName, handleConnectWatchFolder, handleOpenManualDianLookup],
   );
 
+  const handleSyncImapMailbox = useCallback(
+    async (
+      cfg: StoredCompanyImapConfig,
+      targetRow?: ConciliacionRow | null,
+    ): Promise<boolean> => {
+      if (!result) return false;
+      setSyncingImapGlobal(true);
+      try {
+        await saveCompanyImapConfig(cfg);
+        setSavedImap(cfg);
+
+        const targetCufes = result.rows.map((r) => r.cufe).filter(Boolean);
+        const res = await syncImapInvoicesServerFn({
+          data: {
+            email: cfg.email,
+            appPassword: cfg.appPassword,
+            imapHost: cfg.imapHost,
+            daysBack: 50,
+            maxMessages: 55,
+            targetCufes,
+            candidatePasswords: allSessionPasswords.map((c) => c.password),
+          },
+        });
+
+        if (!res.ok) {
+          setConnectModalState({
+            row: targetRow ?? null,
+            initialTab: "imap_mail",
+            diagnosticMessage: res.error || "No se pudo sincronizar el buzón IMAP.",
+          });
+          return false;
+        }
+
+        const invoices = res.invoices || [];
+        let matchedTarget = false;
+        for (const inv of invoices) {
+          const pdfBytes = base64ToUint8(inv.base64Pdf);
+          if (inv.ublDetail && inv.cufe) {
+            const cKey = inv.cufe.toLowerCase();
+            setUblDetailByCufe((prev) => ({ ...prev, [cKey]: inv.ublDetail! }));
+          }
+          const isTarget = Boolean(
+            targetRow?.cufe && inv.cufe && targetRow.cufe.toLowerCase() === inv.cufe.toLowerCase(),
+          );
+          if (isTarget) matchedTarget = true;
+
+          await saveUnlockedItemToBoard(
+            {
+              fileName: inv.filename,
+              unlockedFileName: inv.filename,
+              unlockedPdfBytes: pdfBytes,
+              wasEncrypted: false,
+              matchedPassword: null,
+              matchedSourceLabel: "Buzón Recepción Correo",
+              pageCount: 1,
+              previewDataUrls: [],
+              extractedText: inv.cufe,
+              extractedLines: [],
+            },
+            inv.cufe || undefined,
+            isTarget,
+          );
+        }
+
+        if (invoices.length > 0) {
+          flash(
+            `Buzón sincronizado: ${invoices.length} factura(s) extraídas del correo y listas sin clave en la tabla.`,
+          );
+        } else {
+          flash(
+            `Buzón revisado (${res.scannedMessages || 0} correos recientes): no se hallaron adjuntos nuevos de este período. Usa Certificado .p12 para las compras que no llegaron al correo.`,
+          );
+        }
+        return invoices.length > 0 || matchedTarget;
+      } finally {
+        setSyncingImapGlobal(false);
+      }
+    },
+    [result, allSessionPasswords, saveUnlockedItemToBoard, flash],
+  );
+
   const handleDirectDownloadPdf = useCallback(
     async (
       row: ConciliacionRow,
-      options?: { silentBatch?: boolean; overrideTokenUrl?: string },
+      options?: { silentBatch?: boolean; overrideCert?: StoredCompanyDianCert | null },
     ): Promise<boolean> => {
       if (!result || !row.cufe) return false;
       const silentBatch = Boolean(options?.silentBatch);
       const cufeKey = row.cufe.toLowerCase();
 
-      // 1. Si ya fue desbloqueada en esta sesión, descargar al instante en 1 clic
+      // 1. Si ya está en memoria (del Web Service SOAP, Buzón Correo, ZIP o Carpeta), descargar al instante en 0 ms
       if (unlockedByCufe[cufeKey]) {
-        downloadUnlockedPdf(unlockedByCufe[cufeKey]);
         if (!silentBatch) {
+          downloadUnlockedPdf(unlockedByCufe[cufeKey]);
           flash(`Descargando ${unlockedByCufe[cufeKey].unlockedFileName} (sin contraseña)`);
         }
         return true;
       }
 
-      const rawCandidateToken = extractDianAuthUrlFromInput(
-        options?.overrideTokenUrl !== undefined ? options.overrideTokenUrl : dianTokenUrl,
-      );
-      const activeToken =
-        rawCandidateToken && !/\/user\/searchdocument|\/document\/showdocument/i.test(rawCandidateToken)
-          ? rawCandidateToken
-          : "";
+      const activeCert = options?.overrideCert !== undefined ? options.overrideCert : savedCert;
 
-      // 2. Si no hay Token AuthToken activo pero SÍ está conectada la Carpeta Auto-Desbloqueo,
-      //    copiar el NIT y abrir directo el documento en DIAN para auto-desbloquear en segundo plano
-      if (!activeToken) {
+      // 2. Si aún no hay Certificado Digital .p12 conectado para esta empresa:
+      if (!activeCert) {
         if (!silentBatch) {
           if (watchDirHandle) {
             handleOpenManualDianLookup(row, watchDirName);
           } else {
-            setConnectModalState({ row, diagnosticMessage: null, gatedByCloudflare: false });
+            setConnectModalState({
+              row,
+              initialTab: "soap_p12",
+              diagnosticMessage: null,
+            });
           }
         }
         return false;
@@ -607,24 +745,31 @@ export function ResultBoard() {
       setDownloadingIds((prev) => new Set(prev).add(row.id));
 
       try {
-        const serverRes = await downloadDianInvoiceServerFn({
+        const soapRes = await downloadDianInvoiceViaSoapServerFn({
           data: {
             cufe: row.cufe,
-            dianAuthTokenUrl: activeToken,
+            p12Base64: activeCert.p12Base64,
+            certPassword: activeCert.password,
+            environment: activeCert.environment,
             passwords: rowPasswords,
             filename: fileName,
           },
         });
 
-        if (serverRes.ok && serverRes.base64Pdf) {
-          const pdfBytes = base64ToUint8(serverRes.base64Pdf);
+        if (soapRes.ok && soapRes.base64Pdf) {
+          const pdfBytes = base64ToUint8(soapRes.base64Pdf);
+          const outName = soapRes.filename || fileName;
+          if (soapRes.ublDetail) {
+            setUblDetailByCufe((prev) => ({ ...prev, [cufeKey]: soapRes.ublDetail! }));
+          }
+
           const unlockedObj: UnlockedDianPdfResult = {
-            fileName,
-            unlockedFileName: fileName,
+            fileName: outName,
+            unlockedFileName: outName,
             unlockedPdfBytes: pdfBytes,
-            wasEncrypted: Boolean(serverRes.wasEncrypted),
-            matchedPassword: serverRes.passwordUsed || null,
-            matchedSourceLabel: "Token Oficial DIAN",
+            wasEncrypted: false,
+            matchedPassword: null,
+            matchedSourceLabel: "Web Service SOAP DIAN (.p12)",
             pageCount: 1,
             previewDataUrls: [],
             extractedText: row.cufe,
@@ -632,7 +777,12 @@ export function ResultBoard() {
           };
           await saveUnlockedItemToBoard(unlockedObj, row.cufe, !silentBatch);
           if (!silentBatch) {
-            flash(`Factura ${fileName} descargada directamente y sin contraseña.`);
+            const itemsCount = soapRes.ublDetail?.lines.length || 0;
+            flash(
+              itemsCount > 0
+                ? `Factura ${outName} descargada con ${itemsCount} ítem(s) detallados desde el Web Service DIAN.`
+                : `Factura ${outName} descargada directamente desde el Web Service DIAN.`,
+            );
           }
           return true;
         }
@@ -640,10 +790,10 @@ export function ResultBoard() {
         if (!silentBatch) {
           setConnectModalState({
             row,
+            initialTab: "soap_p12",
             diagnosticMessage:
-              serverRes.error ||
-              "No fue posible descargar el PDF directamente desde la DIAN con el token actual.",
-            gatedByCloudflare: Boolean(serverRes.gatedByCloudflare),
+              soapRes.error ||
+              "No fue posible recuperar el XML desde WcfDianCustomerServices.svc con el certificado actual.",
           });
         }
         return false;
@@ -651,8 +801,8 @@ export function ResultBoard() {
         if (!silentBatch) {
           setConnectModalState({
             row,
-            diagnosticMessage: String(err?.message || "Error de conexión con el servidor DIAN."),
-            gatedByCloudflare: false,
+            initialTab: "soap_p12",
+            diagnosticMessage: String(err?.message || "Error de comunicación con vpfe.dian.gov.co."),
           });
         }
         return false;
@@ -667,7 +817,7 @@ export function ResultBoard() {
     [
       result,
       unlockedByCufe,
-      dianTokenUrl,
+      savedCert,
       watchDirHandle,
       watchDirName,
       handleOpenManualDianLookup,
@@ -678,37 +828,47 @@ export function ResultBoard() {
 
   const handleBatchDownloadPdfs = useCallback(
     async (rowsToDownload: ConciliacionRow[]) => {
-      if (rowsToDownload.length === 0) return;
-      if (!dianTokenUrl.trim()) {
+      if (rowsToDownload.length === 0 || !result) return;
+      if (!savedCert) {
         setConnectModalState({
           row: rowsToDownload[0],
+          initialTab: "soap_p12",
           diagnosticMessage:
-            "Conecta tu enlace oficial Token Acceso DIAN para descargar múltiples facturas PDF de una sola vez.",
-          gatedByCloudflare: false,
+            "Conecta el Certificado Digital (.p12) de la empresa para descargar este lote completo en 1 clic desde el Web Service de la DIAN.",
         });
         return;
       }
+
       let okCount = 0;
+      const batchItems: UnlockedDianPdfResult[] = [];
       for (let i = 0; i < rowsToDownload.length; i++) {
-        const ok = await handleDirectDownloadPdf(rowsToDownload[i], { silentBatch: true });
-        if (ok) okCount++;
-        else if (i === 0) {
+        const target = rowsToDownload[i];
+        const ok = await handleDirectDownloadPdf(target, { silentBatch: true });
+        if (ok) {
+          okCount++;
+        } else if (i === 0) {
           setConnectModalState({
-            row: rowsToDownload[0],
+            row: target,
+            initialTab: "soap_p12",
             diagnosticMessage:
-              "La sesión del Token Acceso DIAN expiró o la DIAN exige verificación Cloudflare desde tu navegador.",
-            gatedByCloudflare: true,
+              "El Web Service DIAN rechazó la primera consulta del lote. Verifica la vigencia o contraseña del certificado .p12.",
           });
           return;
         }
       }
+
       if (okCount > 0) {
+        // Si ya quedaron en unlockedByCufe, ofrecer o disparar descarga
+        for (const r of rowsToDownload) {
+          const item = r.cufe ? unlockedByCufe[r.cufe.toLowerCase()] : undefined;
+          if (item) batchItems.push(item);
+        }
         flash(
-          `${okCount} facturas PDF descargadas y desbloqueadas. Haz clic en "ZIP Sin Clave (${okCount})" arriba para guardarlas juntas.`,
+          `${okCount} factura(s) PDF UBL 2.1 descargadas desde la DIAN con detalle de ítems. Haz clic en "ZIP Sin Clave" arriba para guardarlas todas juntas.`,
         );
       }
     },
-    [dianTokenUrl, handleDirectDownloadPdf, flash],
+    [result, savedCert, unlockedByCufe, handleDirectDownloadPdf, flash],
   );
 
   const hasActiveFilters = Boolean(
@@ -1040,41 +1200,77 @@ export function ResultBoard() {
           <span>{movName}</span>
         </div>
         <div className="no-print flex flex-wrap items-center gap-2">
-          {/* Controles integrados de Descarga PDF DIAN Sin Clave (Token 1-Clic + Carpeta Auto-Desbloqueo + Desbloqueo local) */}
+          {/* Conexión Web Service SOAP DIAN (.p12) + Buzón Correo (IMAP) + Carpeta Local */}
           <button
             type="button"
-            onClick={() => void handleConnectWatchFolder(Boolean(watchDirHandle))}
+            onClick={() =>
+              setConnectModalState({
+                row: selected ?? null,
+                initialTab: "soap_p12",
+                diagnosticMessage: null,
+              })
+            }
             className={cn(
               "inline-flex h-9 items-center gap-1.5 rounded-lg px-3 text-xs font-bold transition shadow-sm cursor-pointer",
-              watchDirHandle
+              savedCert
                 ? "border border-ok/40 bg-ok-bg text-ok hover:bg-ok hover:text-white"
                 : "bg-teal text-white hover:bg-teal-deep",
             )}
-            title="Conecta o reactiva tu carpeta de facturas: cada PDF con clave de la DIAN se convierte en _SIN_CLAVE.pdf y elimina el bloqueado automáticamente"
+            title="Conectar Certificado Digital (.p12 / .pfx) al Web Service SOAP oficial de la DIAN (GetXmlByDocumentKey) sin Cloudflare ni extensiones"
           >
-            {watchDirHandle ? <FolderSync className="size-3.5" /> : <FolderOpen className="size-3.5" />}
-            <span>
-              {watchDirHandle
-                ? `Auto-Desbloqueo: ${watchDirName}`
-                : rememberedDirHandle
-                ? `Activar "${rememberedDirHandle.name}"`
-                : "Carpeta Auto-Desbloqueo"}
-            </span>
+            <ShieldCheck className="size-3.5" />
+            <span>{savedCert ? "DIAN .p12 Activo" : "Conectar DIAN (.p12)"}</span>
           </button>
 
           <button
             type="button"
-            onClick={() => setShowTokenBar((v) => !v)}
+            disabled={syncingImapGlobal}
+            onClick={() => {
+              if (savedImap) {
+                void handleSyncImapMailbox(savedImap, selected ?? null);
+              } else {
+                setConnectModalState({
+                  row: selected ?? null,
+                  initialTab: "imap_mail",
+                  diagnosticMessage: null,
+                });
+              }
+            }}
             className={cn(
               "inline-flex h-9 items-center gap-1.5 rounded-lg border px-2.5 text-xs font-semibold transition cursor-pointer",
-              dianTokenUrl.trim()
+              savedImap
                 ? "border-ok/40 bg-ok-bg text-ok"
                 : "border-line bg-bg-elevated text-ink hover:border-teal hover:text-teal",
             )}
-            title="Conectar enlace oficial Token Acceso DIAN de tu correo para descarga directa desde el botón PDF de cada fila"
+            title="Sincronizar Buzón de Recepción de Facturas (Gmail, Outlook, Zoho o IMAP corporativo)"
           >
-            <KeyRound className="size-3.5 text-teal" />
-            <span>{dianTokenUrl.trim() ? "Token DIAN Activo" : "Token DIAN"}</span>
+            {syncingImapGlobal ? (
+              <Loader2 className="size-3.5 animate-spin text-teal" />
+            ) : (
+              <Mail className="size-3.5 text-teal" />
+            )}
+            <span>{savedImap ? "Sincronizar Buzón" : "Buzón Correo"}</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => void handleConnectWatchFolder(Boolean(watchDirHandle))}
+            className={cn(
+              "inline-flex h-9 items-center gap-1.5 rounded-lg border px-2.5 text-xs font-semibold transition cursor-pointer",
+              watchDirHandle
+                ? "border-ok/40 bg-ok-bg text-ok"
+                : "border-line bg-bg-elevated text-ink hover:border-teal hover:text-teal",
+            )}
+            title="Conecta o reactiva tu carpeta local: cada PDF con clave de la DIAN se convierte en _SIN_CLAVE.pdf y elimina el bloqueado automáticamente"
+          >
+            {watchDirHandle ? <FolderSync className="size-3.5 text-ok" /> : <FolderOpen className="size-3.5 text-teal" />}
+            <span>
+              {watchDirHandle
+                ? `Carpeta: ${watchDirName}`
+                : rememberedDirHandle
+                ? `Activar "${rememberedDirHandle.name}"`
+                : "Carpeta Local"}
+            </span>
           </button>
 
           {unlockedList.length > 0 && (
@@ -1263,35 +1459,6 @@ export function ResultBoard() {
       </div>
 
       <ReplaceBar />
-      {showTokenBar && (
-        <div className="mt-3 flex flex-col sm:flex-row sm:items-center gap-2.5 rounded-xl border border-teal/40 bg-teal-soft/25 px-3.5 py-2.5 text-xs animate-in fade-in">
-          <div className="flex items-center gap-2 shrink-0 font-bold text-teal-deep dark:text-teal">
-            <KeyRound className="size-4" />
-            <span>Enlace Token Acceso DIAN (del correo DIAN):</span>
-          </div>
-          <input
-            type="url"
-            value={dianTokenUrl}
-            onChange={(e) => {
-              const val = e.target.value;
-              setDianTokenUrl(val);
-              try {
-                if (val.trim()) sessionStorage.setItem("conciliador_dian_auth_token_url_v1", val.trim());
-                else sessionStorage.removeItem("conciliador_dian_auth_token_url_v1");
-              } catch {}
-            }}
-            placeholder="https://catalogo-vpfe.dian.gov.co/User/AuthToken?pk=...&rk=...&token=..."
-            className="h-8 flex-1 rounded-lg border border-line bg-bg-elevated px-3 font-mono text-xs text-ink outline-none focus:border-teal"
-          />
-          <button
-            type="button"
-            onClick={() => setShowTokenBar(false)}
-            className="rounded-lg bg-teal px-3 py-1.5 font-bold text-white hover:bg-teal-deep cursor-pointer shrink-0"
-          >
-            Guardar
-          </button>
-        </div>
-      )}
       {error ? (
         <p className="mt-3 rounded-md bg-danger-bg px-3 py-2 text-sm text-danger">{error}</p>
       ) : null}
@@ -1803,6 +1970,7 @@ export function ResultBoard() {
           onDirectDownloadPdf={(r) => void handleDirectDownloadPdf(r)}
           isDownloadingPdf={downloadingIds.has(selected.id)}
           isPdfUnlocked={Boolean(selected.cufe && unlockedCufeSet.has(selected.cufe.toLowerCase()))}
+          ublDetail={selected.cufe ? ublDetailByCufe[selected.cufe.toLowerCase()] : undefined}
           onOpenDianUnlocker={(r) => {
             setDianUnlockerRow(r);
             setShowDianUnlockerModal(true);
@@ -1814,20 +1982,29 @@ export function ResultBoard() {
         <DianDirectConnectModal
           row={connectModalState.row}
           result={result}
-          initialTokenUrl={dianTokenUrl}
+          initialTab={connectModalState.initialTab}
+          savedCert={savedCert}
+          savedImap={savedImap}
           diagnosticMessage={connectModalState.diagnosticMessage}
-          gatedByCloudflare={connectModalState.gatedByCloudflare}
           watchDirName={watchDirName}
           rememberedDirName={rememberedDirHandle?.name}
-          isBusy={downloadingIds.has(connectModalState.row.id)}
+          isBusy={Boolean(connectModalState.row && downloadingIds.has(connectModalState.row.id))}
           onClose={() => setConnectModalState(null)}
-          onSaveAndDownloadWithToken={async (cleanUrl, targetRow) => {
-            setDianTokenUrl(cleanUrl);
-            try {
-              sessionStorage.setItem("conciliador_dian_auth_token_url_v1", cleanUrl);
-            } catch {}
-            return await handleDirectDownloadPdf(targetRow, { overrideTokenUrl: cleanUrl });
+          onSaveCertAndDownload={async (cert, targetRow) => {
+            await saveCompanyDianCert(cert);
+            setSavedCert(cert);
+            if (!targetRow) {
+              flash(`Certificado Digital .p12 (${cert.subjectName || cert.fileName}) conectado para ${result.company.nombre}.`);
+              return true;
+            }
+            return await handleDirectDownloadPdf(targetRow, { overrideCert: cert });
           }}
+          onDeleteCert={async () => {
+            await deleteCompanyDianCert(result.company.nit);
+            setSavedCert(null);
+            flash("Certificado .p12 desvinculado de esta empresa.");
+          }}
+          onSyncImapMailbox={handleSyncImapMailbox}
           onDownloadFiscalSupportPdf={(targetRow) => {
             const fname = downloadFiscalSupportPdf(targetRow, result);
             flash(`Descargado soporte fiscal vectorial "${fname}".`);
