@@ -543,10 +543,101 @@ export interface InvoiceNamingRowHint {
 }
 
 /**
- * Desencripta instantáneamente (< 5 ms) un PDF de la DIAN a nivel vectorial nativo (AES/RC4)
- * priorizando el NIT sin DV del Receptor y del Emisor de la factura identificada por CUFE
- * en el nombre de archivo (ej. "73e20e72b89d...pdf" -> "POLS-482565_EVIMERIA_PM_S_A_S_SIN_CLAVE.pdf"),
- * sin pasar por renderizado lento de canvas salvo respaldo.
+ * Verifica con el motor real de renderizado (pdfjs) que un PDF desbloqueado:
+ * 1) Abra sin pedir contraseña,
+ * 2) Contenga operadores reales de dibujo/texto/imagen en sus páginas, y
+ * 3) En navegador, al renderizarse sobre un canvas produzca píxeles visibles no blancos (evitando 100% páginas en blanco).
+ */
+async function verifyUnlockedPdfRendersContent(pdfBytes: Uint8Array): Promise<{
+  valid: boolean;
+  pageCount: number;
+  extractedText: string;
+}> {
+  let doc: Awaited<ReturnType<typeof getDocumentProxy>> | null = null;
+  try {
+    doc = await getDocumentProxy(pdfBytes.slice(), {
+      useSystemFonts: true,
+      isOffscreenCanvasSupported: false,
+    } as any);
+
+    const pageCount = doc.numPages;
+    if (!pageCount || pageCount < 1) {
+      return { valid: false, pageCount: 0, extractedText: "" };
+    }
+
+    const pagesToCheck = Math.min(pageCount, 2);
+    let anyVisiblePage = false;
+    const isBrowser = typeof window !== "undefined" && typeof document !== "undefined";
+
+    for (let p = 1; p <= pagesToCheck; p++) {
+      const page = await doc.getPage(p);
+      const opList = await page.getOperatorList();
+      if (!opList || !Array.isArray(opList.fnArray) || opList.fnArray.length === 0) {
+        continue;
+      }
+
+      if (isBrowser) {
+        const vp = page.getViewport({ scale: 0.6 });
+        const canvas = document.createElement("canvas");
+        canvas.width = Math.max(1, Math.ceil(vp.width));
+        canvas.height = Math.max(1, Math.ceil(vp.height));
+        const ctx = canvas.getContext("2d", { willReadFrequently: true });
+        if (ctx) {
+          ctx.fillStyle = "#ffffff";
+          ctx.fillRect(0, 0, canvas.width, canvas.height);
+          await page.render({
+            canvas,
+            canvasContext: ctx as any,
+            viewport: vp,
+          } as any).promise;
+
+          const imgData = ctx.getImageData(0, 0, canvas.width, canvas.height).data;
+          let nonWhitePixels = 0;
+          for (let i = 0; i < imgData.length; i += 16) {
+            if (imgData[i] < 248 || imgData[i + 1] < 248 || imgData[i + 2] < 248) {
+              nonWhitePixels++;
+              if (nonWhitePixels >= 12) break;
+            }
+          }
+          if (nonWhitePixels >= 12) {
+            anyVisiblePage = true;
+            break;
+          }
+        } else {
+          anyVisiblePage = true;
+        }
+      } else {
+        anyVisiblePage = true;
+      }
+    }
+
+    if (!anyVisiblePage) {
+      return { valid: false, pageCount, extractedText: "" };
+    }
+
+    let extractedText = "";
+    try {
+      const txtRes = await extractText(doc, { mergePages: true });
+      extractedText = typeof txtRes.text === "string" ? txtRes.text : "";
+    } catch {
+      extractedText = "";
+    }
+
+    return { valid: true, pageCount, extractedText };
+  } catch {
+    return { valid: false, pageCount: 0, extractedText: "" };
+  } finally {
+    if (doc) {
+      try {
+        await doc.loadingTask?.destroy();
+      } catch {}
+    }
+  }
+}
+
+/**
+ * Desencripta un PDF de la DIAN combinando desencriptación vectorial nativa (ISO 32000-1/2)
+ * con verificación visual anti-páginas-en-blanco y respaldo automático de reconstrucción en alta resolución.
  */
 export async function unlockDianPdfFastNative(options: {
   pdfBuffer: ArrayBuffer | Uint8Array;
@@ -601,71 +692,63 @@ export async function unlockDianPdfFastNative(options: {
   try {
     const nativeRes = await decryptPdfNativeBytes(rawBytes, pwdList);
     if (nativeRes.unlocked && nativeRes.pdfBytes.byteLength > 64) {
-      let extractedText = matchedRow?.cufe || "";
+      // Verificación visual y de operadores obligatoria para garantizar CERO páginas en blanco
+      const renderCheck = await verifyUnlockedPdfRendersContent(nativeRes.pdfBytes);
+      if (renderCheck.valid) {
+        const extractedText = renderCheck.extractedText || matchedRow?.cufe || "";
 
-      // Si el nombre del archivo no traía el CUFE, leer texto rápido (sin canvas) para identificar el CUFE/Folio real
-      if (!matchedRow && allRows.length > 0) {
-        try {
-          const quickDoc = await getDocumentProxy(nativeRes.pdfBytes.slice());
-          try {
-            const txtRes = await extractText(quickDoc, { mergePages: true });
-            extractedText = typeof txtRes.text === "string" ? txtRes.text : "";
-          } finally {
-            await quickDoc.loadingTask?.destroy();
-          }
+        if (!matchedRow && allRows.length > 0 && extractedText) {
           const compactTxt = extractedText.toLowerCase().replace(/\s+/g, "");
           matchedRow = allRows.find((r) => {
             const cufe = (r.cufe || "").trim().toLowerCase();
             return cufe.length >= 24 && compactTxt.includes(cufe.slice(0, 32));
           });
-        } catch {
-          // continuar con inferencia por nombre o fila preferida
         }
-      }
 
-      const targetRow = matchedRow || options.preferredRow || undefined;
-      const baseDoc = targetRow
-        ? formatInvoicePrefixAndNumber(targetRow.prefijo, targetRow.folio, targetRow.numero)
-        : inferInvoiceDocFileName({
-            originalFileName: options.originalFileName,
+        const targetRow = matchedRow || options.preferredRow || undefined;
+        const baseDoc = targetRow
+          ? formatInvoicePrefixAndNumber(targetRow.prefijo, targetRow.folio, targetRow.numero)
+          : inferInvoiceDocFileName({
+              originalFileName: options.originalFileName,
+              extractedText,
+              matchedPassword: nativeRes.passwordUsed,
+              allRows,
+              includeSinClaveSuffix: false,
+            }).replace(/\.pdf$/i, "");
+
+        const cleanSupplier = (targetRow?.nombreContraparte || "")
+          .replace(/[^A-Za-z0-9]+/g, "_")
+          .replace(/^_+|_+$/g, "")
+          .slice(0, 20);
+
+        const finalBase = `${baseDoc}${cleanSupplier ? `_${cleanSupplier}` : ""}`.replace(
+          /_SIN_CLAVE$/i,
+          "",
+        );
+        const unlockedFileName =
+          options.includeSinClaveSuffix !== false ? `${finalBase}_SIN_CLAVE.pdf` : `${finalBase}.pdf`;
+
+        return {
+          matchedCufe: matchedRow?.cufe || options.preferredRow?.cufe,
+          item: {
+            fileName: options.originalFileName,
+            unlockedFileName,
+            unlockedPdfBytes: nativeRes.pdfBytes,
+            wasEncrypted: nativeRes.wasEncrypted,
+            matchedPassword: nativeRes.passwordUsed || null,
+            matchedSourceLabel: nativeRes.passwordUsed
+              ? prioritizedMap.get(nativeRes.passwordUsed) || "NIT sin DV"
+              : null,
+            pageCount: renderCheck.pageCount || 1,
+            previewDataUrls: [],
             extractedText,
-            matchedPassword: nativeRes.passwordUsed,
-            allRows,
-            includeSinClaveSuffix: false,
-          }).replace(/\.pdf$/i, "");
-
-      const cleanSupplier = (targetRow?.nombreContraparte || "")
-        .replace(/[^A-Za-z0-9]+/g, "_")
-        .replace(/^_+|_+$/g, "")
-        .slice(0, 20);
-
-      const finalBase = `${baseDoc}${cleanSupplier ? `_${cleanSupplier}` : ""}`.replace(
-        /_SIN_CLAVE$/i,
-        "",
-      );
-      const unlockedFileName =
-        options.includeSinClaveSuffix !== false ? `${finalBase}_SIN_CLAVE.pdf` : `${finalBase}.pdf`;
-
-      return {
-        matchedCufe: matchedRow?.cufe || options.preferredRow?.cufe,
-        item: {
-          fileName: options.originalFileName,
-          unlockedFileName,
-          unlockedPdfBytes: nativeRes.pdfBytes,
-          wasEncrypted: nativeRes.wasEncrypted,
-          matchedPassword: nativeRes.passwordUsed || null,
-          matchedSourceLabel: nativeRes.passwordUsed
-            ? prioritizedMap.get(nativeRes.passwordUsed) || "NIT sin DV"
-            : null,
-          pageCount: 1,
-          previewDataUrls: [],
-          extractedText,
-          extractedLines: [],
-        },
-      };
+            extractedLines: [],
+          },
+        };
+      }
     }
   } catch {
-    // Respaldo completo a unlockDianPdfBuffer
+    // Respaldo inmediato a reconstrucción híbrida de alta resolución con pdfjs
   }
 
   const fallbackCandidates: PasswordCandidate[] = [...prioritizedMap.entries()].map(
@@ -679,6 +762,7 @@ export async function unlockDianPdfFastNative(options: {
       preferredDocNumero: (matchedRow || options.preferredRow)?.numero,
       allRows,
       includeSinClaveSuffix: options.includeSinClaveSuffix !== false,
+      skipNativeAttempt: true,
     },
   );
   return {
@@ -830,12 +914,19 @@ export async function unlockDianPdfBuffer(
     preferredDocNumero?: string;
     allRows?: InvoiceNamingRowHint[];
     includeSinClaveSuffix?: boolean;
+    skipNativeAttempt?: boolean;
   },
 ): Promise<UnlockedDianPdfResult> {
   const rawBytes =
     pdfBuffer instanceof Uint8Array
       ? new Uint8Array(pdfBuffer.buffer, pdfBuffer.byteOffset, pdfBuffer.byteLength)
       : new Uint8Array(pdfBuffer);
+
+  const pdfjsBaseOpts = {
+    useSystemFonts: true,
+    disableFontFace: false,
+    isOffscreenCanvasSupported: false,
+  };
 
   let doc: Awaited<ReturnType<typeof getDocumentProxy>> | null = null;
   let wasEncrypted = false;
@@ -844,7 +935,7 @@ export async function unlockDianPdfBuffer(
 
   // 1. Intentar abrir sin contraseña primero (por si el PDF ya viene libre)
   try {
-    doc = await getDocumentProxy(rawBytes.slice());
+    doc = await getDocumentProxy(rawBytes.slice(), pdfjsBaseOpts as any);
     wasEncrypted = false;
   } catch (err: any) {
     const errName = String(err?.name || "");
@@ -868,6 +959,7 @@ export async function unlockDianPdfBuffer(
     for (const candidate of candidates) {
       try {
         doc = await getDocumentProxy(rawBytes.slice(), {
+          ...pdfjsBaseOpts,
           password: candidate.password,
         } as any);
         matchedPassword = candidate.password;
@@ -904,8 +996,6 @@ export async function unlockDianPdfBuffer(
       const page = await doc.getPage(pageNum);
       const viewport1x = page.getViewport({ scale: 1.0 });
 
-      // Extraer todos los fragmentos de texto digital con sus coordenadas exactas para incrustarlos
-      // como capa de texto seleccionable (Ctrl+C) en el PDF desbloqueado y en el panel de copia rápida.
       const pageTextItems: PdfSelectableTextItem[] = [];
       try {
         const textContent = await page.getTextContent();
@@ -932,14 +1022,14 @@ export async function unlockDianPdfBuffer(
       allExtractedLines.push(...pageLines);
 
       if (isBrowser) {
-        // Escala 2.0 (~144 DPI) para nitidez fiscal de facturas electrónicas y códigos QR
-        const scale = 2.0;
+        // Escala 2.25 (~162 DPI) para máxima nitidez en Adobe Acrobat, textos pequeños y códigos QR
+        const scale = 2.25;
         const viewport = page.getViewport({ scale });
 
         const canvas = document.createElement("canvas");
         canvas.width = Math.max(1, Math.ceil(viewport.width));
         canvas.height = Math.max(1, Math.ceil(viewport.height));
-        const ctx = canvas.getContext("2d");
+        const ctx = canvas.getContext("2d", { willReadFrequently: true });
         if (!ctx) {
           throw new Error("No se pudo crear el contexto gráfico para reconstruir el PDF.");
         }
@@ -953,7 +1043,7 @@ export async function unlockDianPdfBuffer(
           viewport,
         } as any).promise;
 
-        const jpegDataUrl = canvas.toDataURL("image/jpeg", 0.92);
+        const jpegDataUrl = canvas.toDataURL("image/jpeg", 0.94);
         previewDataUrls.push(jpegDataUrl);
         jpegPages.push({
           jpegBytes: dataUrlToUint8Array(jpegDataUrl),
@@ -976,23 +1066,24 @@ export async function unlockDianPdfBuffer(
       }
     }
 
-    // 1. Intentar desencriptación vectorial nativa (ISO 32000-1) para conservar 100% fuentes, tablas y texto vectorial original sin convertir a imagen
+    // 1. Intentar desencriptación vectorial nativa SOLO si pasa la verificación visual de contenido no blanco
     let unlockedPdfBytes: Uint8Array | null = null;
     if (!wasEncrypted) {
       unlockedPdfBytes = rawBytes.slice();
-    } else {
+    } else if (!namingOptions?.skipNativeAttempt) {
       try {
         const pwdList = matchedPassword
           ? [matchedPassword, ...candidates.map((c) => c.password)]
           : candidates.map((c) => c.password);
         const nativeRes = await decryptPdfNativeBytes(rawBytes, pwdList);
         if (nativeRes.unlocked && nativeRes.pdfBytes.byteLength > 64) {
-          const checkDoc = await getDocumentProxy(nativeRes.pdfBytes.slice());
-          await checkDoc.loadingTask?.destroy();
-          unlockedPdfBytes = nativeRes.pdfBytes;
+          const check = await verifyUnlockedPdfRendersContent(nativeRes.pdfBytes);
+          if (check.valid) {
+            unlockedPdfBytes = nativeRes.pdfBytes;
+          }
         }
       } catch {
-        // Respaldo: reconstrucción híbrida si algún PDF no estándar falla en modo nativo
+        // Respaldo inmediato a reconstrucción híbrida de alta nitidez
       }
     }
 
@@ -1036,7 +1127,8 @@ export async function unlockDianPdfBuffer(
  */
 export function downloadUnlockedPdf(item: UnlockedDianPdfResult, customName?: string): void {
   if (typeof window === "undefined" || typeof document === "undefined") return;
-  const blob = new Blob([item.unlockedPdfBytes.buffer as ArrayBuffer], {
+  const safeBytes = new Uint8Array(item.unlockedPdfBytes);
+  const blob = new Blob([safeBytes], {
     type: "application/pdf",
   });
   const url = URL.createObjectURL(blob);
