@@ -1923,4 +1923,343 @@ describe("Motor de Conciliación DIAN vs Libros (Multi-Empresa)", () => {
     assert.strictEqual(pucClaro.cuentaGasto, "51353501");
     assert.strictEqual(pucClaro.cuentaPasivo, "23355001");
   });
+
+  it("concilia en $0 facturas de contado con Retenciones Asumidas en caja menor (Lixkap FV-6115/FV-6114 y Metrocar CDA AP-118172) y clasifica diferencias reales > $1.000", async () => {
+    const { getTaxInsight } = await import("./tax-insights.ts");
+    const nitNorcarbon = "800010961";
+
+    const dianDocs: DianDoc[] = [
+      // 1. Lixkap FV-6115 ($340.000 = Base $285.714,29 + IVA $54.285,71)
+      {
+        grupo: "Recibido",
+        tipo: "Factura electrónica",
+        prefijo: "FV",
+        folio: "6115",
+        cufe: "b700e1c1882b58d1864b02d5283bedc01fcf73d248e92393d4a9df113c7f5a1d",
+        fechaEmision: "2026-11-27",
+        fechaRecepcion: "2026-11-27",
+        nitEmisor: "901225413",
+        nombreEmisor: "DIAGNOSTICO Y REPARACIONES AUTOMOTRIZ LIXKAP S.A.S",
+        nitReceptor: nitNorcarbon,
+        nombreReceptor: "NORCARBON SOCIEDAD POR ACCIONES SIMPLIFICADA",
+        estadoDian: "Aprobado",
+        formaPago: "Contado",
+        iva: 54285.71,
+        total: 340000,
+      },
+      // 2. Lixkap FV-6114 ($614.000 = Base neta tras dcto $515.966,39 + IVA $98.033,61)
+      {
+        grupo: "Recibido",
+        tipo: "Factura electrónica",
+        prefijo: "FV",
+        folio: "6114",
+        cufe: "39fad6fc30403ff49fb4b8aeaa8e69336e5b9ec92865130b26fcdb9016b65f6c",
+        fechaEmision: "2026-11-27",
+        fechaRecepcion: "2026-11-27",
+        nitEmisor: "901225413",
+        nombreEmisor: "DIAGNOSTICO Y REPARACIONES AUTOMOTRIZ LIXKAP S.A.S",
+        nitReceptor: nitNorcarbon,
+        nombreReceptor: "NORCARBON SOCIEDAD POR ACCIONES SIMPLIFICADA",
+        estadoDian: "Aprobado",
+        formaPago: "Contado",
+        iva: 98033.61,
+        total: 614000,
+      },
+      // 3. Metrocar CDA AP-118172 ($312.339 = Ingreso propio CDA $216.043 + IVA $41.048 + Tasas terceros RUNT/SICOV/ANSV $55.248)
+      {
+        grupo: "Recibido",
+        tipo: "Factura electrónica",
+        prefijo: "AP",
+        folio: "118172",
+        cufe: "3fa7cb31ad5858373d5f59187f1d36965d280329aa289fd87200a55fa81c3ae4",
+        fechaEmision: "2026-11-11",
+        fechaRecepcion: "2026-11-11",
+        nitEmisor: "900246804",
+        nombreEmisor: "CENTRO DE DIAGNOSTICO AUTOMOTOR METROPOLITANO DEL CARIBE SAS",
+        nitReceptor: nitNorcarbon,
+        nombreReceptor: "NORCARBON SOCIEDAD POR ACCIONES SIMPLIFICADA",
+        estadoDian: "Aprobado",
+        formaPago: "Contado",
+        iva: 41048,
+        total: 312339,
+      },
+      // 4. Redondeo menor SR2-20760 ($38.000 vs $38.060 = -$60)
+      {
+        grupo: "Recibido",
+        tipo: "Factura electrónica",
+        prefijo: "SR2",
+        folio: "20760",
+        cufe: "2334a99d52b74e980bcfe3b51bf8734e7429027fa55e660fbd03019dfd6cc883",
+        fechaEmision: "2026-11-21",
+        fechaRecepcion: "2026-11-21",
+        nitEmisor: "77153627",
+        nombreEmisor: "JESUS ANTONIO PALOMO GALVIS",
+        nitReceptor: nitNorcarbon,
+        nombreReceptor: "NORCARBON SOCIEDAD POR ACCIONES SIMPLIFICADA",
+        estadoDian: "Aprobado",
+        iva: 0,
+        total: 38000,
+      },
+      // 5. Factura con diferencia real de causación (ej. 4.4% = $15.000 de descuadre que antes el umbral del 8% ocultaba)
+      {
+        grupo: "Recibido",
+        tipo: "Factura electrónica",
+        prefijo: "FE",
+        folio: "9901",
+        cufe: "aa00112233445566778899001122334455667788990011223344556677889900",
+        fechaEmision: "2026-11-28",
+        fechaRecepcion: "2026-11-28",
+        nitEmisor: "900888777",
+        nombreEmisor: "PROVEEDOR CON DESCUADRE REAL SAS",
+        nitReceptor: nitNorcarbon,
+        nombreReceptor: "NORCARBON SOCIEDAD POR ACCIONES SIMPLIFICADA",
+        estadoDian: "Aprobado",
+        iva: 54285.71,
+        total: 340000,
+      },
+    ];
+
+    const movLines: MovLine[] = [
+      // Legalización FV-6115 en P 002 00000000909 (Gasto + IVA = 340.000 + ReteFuente 4% 11.428,57 + ReteICA 1% 2.857,14 asumidos)
+      {
+        cuenta: "73454001",
+        cuentaNombre: "MANTENIMIENTO VEHICULOS",
+        comprobante: "P 002 00000000909 001",
+        fecha: "2026-11-30",
+        nit: "901225413",
+        nombre: "DIAGNOSTICO Y REPARACIONES AUTOMOTRIZ LIXKAP S.A.S",
+        descripcion: "FV-6115 MANTENIMIENTO INYECTORES QHT452",
+        cruce: "",
+        debito: 285714.29,
+        credito: 0,
+        observacion: "",
+      },
+      {
+        cuenta: "24080501",
+        cuentaNombre: "IVA DESCONTABLE",
+        comprobante: "P 002 00000000909 002",
+        fecha: "2026-11-30",
+        nit: "901225413",
+        nombre: "DIAGNOSTICO Y REPARACIONES AUTOMOTRIZ LIXKAP S.A.S",
+        descripcion: "FV-6115 IVA MANTENIMIENTO",
+        cruce: "",
+        debito: 54285.71,
+        credito: 0,
+        observacion: "",
+      },
+      {
+        cuenta: "53152001",
+        cuentaNombre: "IMPUESTOS ASUMIDOS",
+        comprobante: "P 002 00000000909 003",
+        fecha: "2026-11-30",
+        nit: "901225413",
+        nombre: "DIAGNOSTICO Y REPARACIONES AUTOMOTRIZ LIXKAP S.A.S",
+        descripcion: "FV-6115 RETEFUENTE 4% ASUMIDA",
+        cruce: "",
+        debito: 11428.57,
+        credito: 0,
+        observacion: "",
+      },
+      {
+        cuenta: "53152002",
+        cuentaNombre: "IMPUESTOS ASUMIDOS ICA",
+        comprobante: "P 002 00000000909 004",
+        fecha: "2026-11-30",
+        nit: "901225413",
+        nombre: "DIAGNOSTICO Y REPARACIONES AUTOMOTRIZ LIXKAP S.A.S",
+        descripcion: "FV-6115 RETEICA 1% ASUMIDO",
+        cruce: "",
+        debito: 2857.14,
+        credito: 0,
+        observacion: "",
+      },
+
+      // Legalización FV-6114 en P 002 00000000909 (incluso si se usó una cuenta genérica sin decir "asumido", el subconjunto 20638.66 + 5159.66 lo detecta)
+      {
+        cuenta: "73454001",
+        cuentaNombre: "MANTENIMIENTO VEHICULOS",
+        comprobante: "P 002 00000000909 005",
+        fecha: "2026-11-30",
+        nit: "901225413",
+        nombre: "DIAGNOSTICO Y REPARACIONES AUTOMOTRIZ LIXKAP S.A.S",
+        descripcion: "FV-6114 FLANCHE Y TARJETA AC QHT452",
+        cruce: "",
+        debito: 515966.39,
+        credito: 0,
+        observacion: "",
+      },
+      {
+        cuenta: "24080501",
+        cuentaNombre: "IVA DESCONTABLE",
+        comprobante: "P 002 00000000909 006",
+        fecha: "2026-11-30",
+        nit: "901225413",
+        nombre: "DIAGNOSTICO Y REPARACIONES AUTOMOTRIZ LIXKAP S.A.S",
+        descripcion: "FV-6114 IVA",
+        cruce: "",
+        debito: 98033.61,
+        credito: 0,
+        observacion: "",
+      },
+      {
+        cuenta: "51959501",
+        cuentaNombre: "OTROS",
+        comprobante: "P 002 00000000909 007",
+        fecha: "2026-11-30",
+        nit: "901225413",
+        nombre: "DIAGNOSTICO Y REPARACIONES AUTOMOTRIZ LIXKAP S.A.S",
+        descripcion: "FV-6114 AJUSTE CAJA MENOR 1",
+        cruce: "",
+        debito: 20638.66,
+        credito: 0,
+        observacion: "",
+      },
+      {
+        cuenta: "51959502",
+        cuentaNombre: "OTROS",
+        comprobante: "P 002 00000000909 008",
+        fecha: "2026-11-30",
+        nit: "901225413",
+        nombre: "DIAGNOSTICO Y REPARACIONES AUTOMOTRIZ LIXKAP S.A.S",
+        descripcion: "FV-6114 AJUSTE CAJA MENOR 2",
+        cruce: "",
+        debito: 5159.66,
+        credito: 0,
+        observacion: "",
+      },
+
+      // Legalización Metrocar CDA AP-118172 (Propio $216.043 + Tasas $55.248 + IVA $41.048 = $312.339 + ReteFuente 4% $8.641,72 + ReteICA 12.5‰ $2.700,54)
+      {
+        cuenta: "73454005",
+        cuentaNombre: "REVISION TECNICO MECANICA",
+        comprobante: "P 002 00000000909 009",
+        fecha: "2026-11-30",
+        nit: "900246804",
+        nombre: "CENTRO DE DIAGNOSTICO AUTOMOTOR METROPOLITANO DEL CARIBE SAS",
+        descripcion: "AP-118172 SERVICIO CDA KJH711",
+        cruce: "",
+        debito: 216043,
+        credito: 0,
+        observacion: "",
+      },
+      {
+        cuenta: "73454006",
+        cuentaNombre: "TASAS RUNT SICOV ANSV",
+        comprobante: "P 002 00000000909 010",
+        fecha: "2026-11-30",
+        nit: "900246804",
+        nombre: "CENTRO DE DIAGNOSTICO AUTOMOTOR METROPOLITANO DEL CARIBE SAS",
+        descripcion: "AP-118172 RUNT SICOV ANSV",
+        cruce: "",
+        debito: 55248,
+        credito: 0,
+        observacion: "",
+      },
+      {
+        cuenta: "24080501",
+        cuentaNombre: "IVA DESCONTABLE",
+        comprobante: "P 002 00000000909 011",
+        fecha: "2026-11-30",
+        nit: "900246804",
+        nombre: "CENTRO DE DIAGNOSTICO AUTOMOTOR METROPOLITANO DEL CARIBE SAS",
+        descripcion: "AP-118172 IVA CDA",
+        cruce: "",
+        debito: 41048,
+        credito: 0,
+        observacion: "",
+      },
+      {
+        cuenta: "53152001",
+        cuentaNombre: "IMPUESTOS ASUMIDOS",
+        comprobante: "P 002 00000000909 012",
+        fecha: "2026-11-30",
+        nit: "900246804",
+        nombre: "CENTRO DE DIAGNOSTICO AUTOMOTOR METROPOLITANO DEL CARIBE SAS",
+        descripcion: "AP-118172 RETEFUENTE 4% ASUMIDA",
+        cruce: "",
+        debito: 8641.72,
+        credito: 0,
+        observacion: "",
+      },
+      {
+        cuenta: "53152002",
+        cuentaNombre: "IMPUESTOS ASUMIDOS ICA",
+        comprobante: "P 002 00000000909 013",
+        fecha: "2026-11-30",
+        nit: "900246804",
+        nombre: "CENTRO DE DIAGNOSTICO AUTOMOTOR METROPOLITANO DEL CARIBE SAS",
+        descripcion: "AP-118172 RETEICA 12.5 POR MIL BARRANQUILLA",
+        cruce: "",
+        debito: 2700.54,
+        credito: 0,
+        observacion: "",
+      },
+
+      // SR2-20760 con redondeo menor de $60
+      {
+        cuenta: "73454001",
+        cuentaNombre: "SERVICIOS",
+        comprobante: "P 002 00000000909 014",
+        fecha: "2026-11-30",
+        nit: "77153627",
+        nombre: "JESUS ANTONIO PALOMO GALVIS",
+        descripcion: "SR2-20760 SERVICIO",
+        cruce: "",
+        debito: 38060,
+        credito: 0,
+        observacion: "",
+      },
+
+      // FE-9901 con diferencia real de $15.000 (1 sola línea por $325.000 frente a $340.000 en DIAN = 4.41% < 8%)
+      {
+        cuenta: "51452001",
+        cuentaNombre: "MANTENIMIENTO",
+        comprobante: "P 002 00000000915 001",
+        fecha: "2026-11-30",
+        nit: "900888777",
+        nombre: "PROVEEDOR CON DESCUADRE REAL SAS",
+        descripcion: "FE-9901 SERVICIO MAL DIGITADO",
+        cruce: "",
+        debito: 325000,
+        credito: 0,
+        observacion: "",
+      },
+    ];
+
+    const res = conciliar(dianDocs, movLines, "NOV 2026");
+
+    const r6115 = res.rows.find((r) => r.numero === "FV-6115")!;
+    assert.strictEqual(r6115.estado, "conciliado");
+    assert.strictEqual(r6115.totalSiigo, 340000);
+    assert.strictEqual(r6115.diferencia, 0);
+    assert.ok(r6115.alerta.includes("retención asumida"));
+    assert.strictEqual(getTaxInsight(r6115)?.tipo, "retencion_asumida");
+
+    const r6114 = res.rows.find((r) => r.numero === "FV-6114")!;
+    assert.strictEqual(r6114.estado, "conciliado");
+    assert.strictEqual(r6114.totalSiigo, 614000);
+    assert.strictEqual(r6114.diferencia, 0);
+    assert.strictEqual(getTaxInsight(r6114)?.tipo, "retencion_asumida");
+
+    const rCda = res.rows.find((r) => r.numero === "AP-118172")!;
+    assert.strictEqual(rCda.estado, "conciliado");
+    assert.strictEqual(rCda.totalSiigo, 312339);
+    assert.strictEqual(rCda.diferencia, 0);
+    assert.strictEqual(getTaxInsight(rCda)?.tipo, "retencion_asumida");
+
+    const rPalomo = res.rows.find((r) => r.numero === "SR2-20760")!;
+    assert.strictEqual(rPalomo.estado, "conciliado");
+    assert.strictEqual(rPalomo.diferencia, -60);
+    assert.strictEqual(getTaxInsight(rPalomo)?.tipo, "redondeo");
+
+    const rDiffReal = res.rows.find((r) => r.numero === "FE-9901")!;
+    assert.strictEqual(
+      rDiffReal.estado,
+      "diferencia",
+      "Una diferencia real de $15.000 (4.4%) NO debe ocultarse como Registrado",
+    );
+    assert.strictEqual(rDiffReal.diferencia, 15000);
+    assert.ok(getTaxInsight(rDiffReal), "Siempre debe entregar explicación en Sugerencia / Causa Tributaria");
+    assert.strictEqual(res.totals.diferencias, 1);
+  });
 });

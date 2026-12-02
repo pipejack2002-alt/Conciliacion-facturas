@@ -5,6 +5,7 @@ export interface TaxInsight {
   tipo:
     | "redondeo"
     | "retefuente"
+    | "retencion_asumida"
     | "iva"
     | "impoconsumo"
     | "reteiva"
@@ -323,6 +324,28 @@ export function getTaxInsight(row: ConciliacionRow): TaxInsight | null {
     };
   }
 
+  // E. Facturas conciliadas que incluyen Retención Asumida o ajuste menor por redondeo
+  if (row.estado === "conciliado") {
+    if (row.alerta && /retenci[oó]n\s+asumida/i.test(row.alerta)) {
+      return {
+        tipo: "retencion_asumida",
+        etiqueta: "Retención asumida OK",
+        detalle: row.alerta,
+        probabilidad: "alta",
+      };
+    }
+    const minorDiff = Math.abs(row.diferencia || 0);
+    if (minorDiff > 0 && minorDiff <= 1000) {
+      return {
+        tipo: "redondeo",
+        etiqueta: `Redondeo (±${formatMoney(minorDiff)})`,
+        detalle: `Ajuste menor de ${formatMoney(minorDiff)} COP entre DIAN y libros atribuible a redondeo de decimales, dentro de la tolerancia contable.`,
+        probabilidad: "alta",
+      };
+    }
+    return null;
+  }
+
   if (row.estado !== "diferencia" && row.estado !== "totalizado") {
     return null;
   }
@@ -333,9 +356,10 @@ export function getTaxInsight(row: ConciliacionRow): TaxInsight | null {
   const totalDian = Math.abs(row.totalDian);
   const totalSiigo = Math.abs(row.totalSiigo);
   if (totalDian === 0) return null;
+  const isHigherInBooks = row.diferencia < 0; // Libros > DIAN
 
-  // 1. Detección de redondeo de centavos o pesos menores (hasta ±$100 COP)
-  if (diff <= 100) {
+  // 1. Detección de redondeo de centavos o pesos menores (hasta ±$1.000 COP)
+  if (diff <= 1000) {
     return {
       tipo: "redondeo",
       etiqueta: `Redondeo (±${formatMoney(diff)})`,
@@ -348,39 +372,41 @@ export function getTaxInsight(row: ConciliacionRow): TaxInsight | null {
   const baseGravable = row.iva > 0 ? totalDian - row.iva : totalDian / 1.19;
 
   // 3. Causación sobre base antes de IVA (19%)
-  const ivaEstimado19 = totalDian - totalDian / 1.19;
-  if (Math.abs(diff - ivaEstimado19) <= 1000 || Math.abs(totalSiigo - totalDian / 1.19) <= 1000) {
-    return {
-      tipo: "iva",
-      tarifa: "19%",
-      etiqueta: "Causación sin IVA (19%)",
-      detalle: `El valor registrado en libros (${formatMoney(totalSiigo)}) coincide con el subtotal antes de IVA del 19% (${formatMoney(totalDian / 1.19)}).`,
-      probabilidad: "alta",
-    };
-  }
+  if (!isHigherInBooks) {
+    const ivaEstimado19 = totalDian - totalDian / 1.19;
+    if (Math.abs(diff - ivaEstimado19) <= 1000 || Math.abs(totalSiigo - totalDian / 1.19) <= 1000) {
+      return {
+        tipo: "iva",
+        tarifa: "19%",
+        etiqueta: "Causación sin IVA (19%)",
+        detalle: `El valor registrado en libros (${formatMoney(totalSiigo)}) coincide con el subtotal antes de IVA del 19% (${formatMoney(totalDian / 1.19)}).`,
+        probabilidad: "alta",
+      };
+    }
 
-  // IVA 5%
-  const ivaEstimado5 = totalDian - totalDian / 1.05;
-  if (Math.abs(diff - ivaEstimado5) <= 1000 || Math.abs(totalSiigo - totalDian / 1.05) <= 1000) {
-    return {
-      tipo: "iva",
-      tarifa: "5%",
-      etiqueta: "Causación sin IVA (5%)",
-      detalle: `El valor registrado coincide con la base gravable con tarifa del 5% de IVA.`,
-      probabilidad: "alta",
-    };
-  }
+    // IVA 5%
+    const ivaEstimado5 = totalDian - totalDian / 1.05;
+    if (Math.abs(diff - ivaEstimado5) <= 1000 || Math.abs(totalSiigo - totalDian / 1.05) <= 1000) {
+      return {
+        tipo: "iva",
+        tarifa: "5%",
+        etiqueta: "Causación sin IVA (5%)",
+        detalle: `El valor registrado coincide con la base gravable con tarifa del 5% de IVA.`,
+        probabilidad: "alta",
+      };
+    }
 
-  // Impoconsumo (INC 8%)
-  const incReal = row.inc && row.inc > 0 ? row.inc : totalDian - totalDian / 1.08;
-  if (Math.abs(diff - incReal) <= 800 || (row.inc && Math.abs(totalSiigo - (totalDian - row.inc)) <= 800)) {
-    return {
-      tipo: "impoconsumo",
-      tarifa: "8%",
-      etiqueta: "Causación sin Impoconsumo (8%)",
-      detalle: `La diferencia (${formatMoney(diff)}) coincide con el Impuesto Nacional al Consumo (INC 8%). Recuerda que el INC es mayor valor del costo/gasto (Art. 512-1 E.T.).`,
-      probabilidad: "alta",
-    };
+    // Impoconsumo (INC 8%)
+    const incReal = row.inc && row.inc > 0 ? row.inc : totalDian - totalDian / 1.08;
+    if (Math.abs(diff - incReal) <= 800 || (row.inc && Math.abs(totalSiigo - (totalDian - row.inc)) <= 800)) {
+      return {
+        tipo: "impoconsumo",
+        tarifa: "8%",
+        etiqueta: "Causación sin Impoconsumo (8%)",
+        detalle: `La diferencia (${formatMoney(diff)}) coincide con el Impuesto Nacional al Consumo (INC 8%). Recuerda que el INC es mayor valor del costo/gasto (Art. 512-1 E.T.).`,
+        probabilidad: "alta",
+      };
+    }
   }
 
   // 4. ReteIVA (15% sobre el valor del IVA)
@@ -390,41 +416,72 @@ export function getTaxInsight(row: ConciliacionRow): TaxInsight | null {
       return {
         tipo: "reteiva",
         tarifa: "15% del IVA",
-        etiqueta: "ReteIVA 15%",
-        detalle: `La diferencia (${formatMoney(diff)}) coincide con la retención de IVA del 15% aplicada sobre ${formatMoney(row.iva)}.`,
+        etiqueta: isHigherInBooks ? "ReteIVA 15% asumido" : "ReteIVA 15%",
+        detalle: isHigherInBooks
+          ? `El mayor valor en libros (+${formatMoney(diff)}) coincide con ReteIVA del 15% asumido sobre ${formatMoney(row.iva)}.`
+          : `La diferencia (${formatMoney(diff)}) coincide con la retención de IVA del 15% aplicada sobre ${formatMoney(row.iva)}.`,
         probabilidad: "alta",
       };
     }
   }
 
-  // 5. Retenciones en la Fuente (Retefuente sobre base gravable)
-  const TARIFAS_RETEFUENTE = [
+  // 5. Retenciones en la Fuente individuales y combinadas con ReteICA Municipal
+  const TARIFAS_RETENCION = [
     { tarifa: "2.5%", pct: 0.025, desc: "Compras generales declarantes (2.5%)" },
     { tarifa: "3.5%", pct: 0.035, desc: "Compras no declarantes / Servicios generales (3.5%)" },
-    { tarifa: "4.0%", pct: 0.04, desc: "Servicios generales / Arrendamientos (4.0%)" },
+    { tarifa: "4.0%", pct: 0.04, desc: "Servicios generales / Mantenimiento / Arrendamientos (4.0%)" },
+    { tarifa: "5.0%", pct: 0.05, desc: "Retención combinada: ReteFuente Servicios (4.0%) + ReteICA Municipal (10‰ = 1.0%)" },
+    { tarifa: "5.25%", pct: 0.0525, desc: "Retención combinada: ReteFuente Servicios (4.0%) + ReteICA (12.5‰ = 1.25%)" },
+    { tarifa: "4.97%", pct: 0.04966, desc: "Retención combinada: ReteFuente Servicios (4.0%) + ReteICA (9.66‰)" },
+    { tarifa: "3.47%", pct: 0.03466, desc: "Retención combinada: ReteFuente Compras (2.5%) + ReteICA (9.66‰)" },
+    { tarifa: "3.60%", pct: 0.03604, desc: "Retención combinada: ReteFuente Compras (2.5%) + ReteICA (11.04‰)" },
     { tarifa: "1.0%", pct: 0.01, desc: "Combustibles / Transporte de carga (1.0%)" },
     { tarifa: "6.0%", pct: 0.06, desc: "Arrendamiento de bienes inmuebles (6.0%)" },
     { tarifa: "11.0%", pct: 0.11, desc: "Honorarios y comisiones declarantes (11.0%)" },
     { tarifa: "10.0%", pct: 0.1, desc: "Honorarios no declarantes (10.0%)" },
   ];
 
-  for (const { tarifa, pct, desc } of TARIFAS_RETEFUENTE) {
+  // Si la factura tiene ingresos propios gravados parciales (ej. CDA con RUNT/SICOV/ANSV donde IVA 19% revela la base propia = IVA / 0.19)
+  const basePropiaPorIva = row.iva > 0 ? row.iva / 0.19 : 0;
+
+  for (const { tarifa, pct, desc } of TARIFAS_RETENCION) {
     const retencionEstimada = baseGravable * pct;
     const retencionSobreTotal = totalDian * pct;
-    if (Math.abs(diff - retencionEstimada) <= 800 || Math.abs(diff - retencionSobreTotal) <= 800) {
+    const retencionSobreBaseIva = basePropiaPorIva > 0 ? basePropiaPorIva * pct : -999999;
+    const matchesBase = Math.abs(diff - retencionEstimada) <= 800;
+    const matchesTotal = Math.abs(diff - retencionSobreTotal) <= 800;
+    const matchesBaseIva = basePropiaPorIva > 0 && Math.abs(diff - retencionSobreBaseIva) <= 800;
+
+    if (matchesBase || matchesTotal || matchesBaseIva) {
+      const refBase = matchesBaseIva
+        ? basePropiaPorIva
+        : matchesBase
+          ? baseGravable
+          : totalDian;
+      if (isHigherInBooks) {
+        return {
+          tipo: "retencion_asumida",
+          tarifa,
+          etiqueta: `Retención asumida ${tarifa}`,
+          detalle: `El mayor valor en libros (+${formatMoney(diff)}) coincide con retención asumida / gross-up de ${desc} sobre la base gravada de ${formatMoney(refBase)}.`,
+          probabilidad: "alta",
+        };
+      }
       return {
         tipo: "retefuente",
         tarifa,
         etiqueta: `Retefuente ${tarifa}`,
-        detalle: `La diferencia (${formatMoney(diff)}) coincide con un descuento de ${desc} sobre la base estimada de ${formatMoney(baseGravable)}.`,
+        detalle: `La diferencia (${formatMoney(diff)}) coincide con un descuento de ${desc} sobre la base estimada de ${formatMoney(refBase)}.`,
         probabilidad: "alta",
       };
     }
   }
 
-  // 6. ReteICA Municipal
+  // 6. ReteICA Municipal individual
   const TARIFAS_RETEICA = [
     { tarifa: "9.66‰", pct: 0.00966, desc: "ReteICA Servicios / Comercio (9.66 por mil)" },
+    { tarifa: "10.0‰", pct: 0.01, desc: "ReteICA Municipal (10.0 por mil)" },
+    { tarifa: "12.5‰", pct: 0.0125, desc: "ReteICA Servicios Especiales / CDA (12.5 por mil)" },
     { tarifa: "4.14‰", pct: 0.00414, desc: "ReteICA Industrial (4.14 por mil)" },
     { tarifa: "11.04‰", pct: 0.01104, desc: "ReteICA Actividades Especiales (11.04 por mil)" },
   ];
@@ -435,12 +492,24 @@ export function getTaxInsight(row: ConciliacionRow): TaxInsight | null {
       return {
         tipo: "reteica",
         tarifa,
-        etiqueta: `ReteICA ${tarifa}`,
-        detalle: `La diferencia (${formatMoney(diff)}) coincide con la retención de ICA (${desc}).`,
+        etiqueta: isHigherInBooks ? `ReteICA asumido ${tarifa}` : `ReteICA ${tarifa}`,
+        detalle: isHigherInBooks
+          ? `El mayor valor en libros (+${formatMoney(diff)}) coincide con ${desc} asumido.`
+          : `La diferencia (${formatMoney(diff)}) coincide con la retención de ICA (${desc}).`,
         probabilidad: "media",
       };
     }
   }
 
-  return null;
+  // 7. Respaldo explícito para cualquier otra diferencia real en libros (nunca dejar la columna muda)
+  return {
+    tipo: "retefuente",
+    etiqueta: isHigherInBooks
+      ? `Mayor valor en libros (+${formatMoney(diff)})`
+      : `Menor valor en libros (-${formatMoney(diff)})`,
+    detalle: isHigherInBooks
+      ? `En libros se registró ${formatMoney(totalSiigo)} frente a ${formatMoney(totalDian)} en DIAN (+${formatMoney(diff)}). Verifica si corresponde a retenciones asumidas, fletes/cargos adicionales o ajuste de causación.`
+      : `En libros figura ${formatMoney(totalSiigo)} frente a ${formatMoney(totalDian)} en DIAN (-${formatMoney(diff)}). Verifica si corresponde a retenciones practicadas en CxP, descuento pronto pago o nota crédito parcial.`,
+    probabilidad: "media",
+  };
 }

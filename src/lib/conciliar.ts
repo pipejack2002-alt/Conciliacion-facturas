@@ -602,14 +602,37 @@ function registroLines(doc: DianDoc, grupo: string, hits: IndexedLine[]): Indexe
   return reg.length ? reg : hits.filter((h) => h.kind !== "recaudo" && h.kind !== "pago");
 }
 
-function siigoAmount(hits: IndexedLine[], dianTotal: number): number {
-  if (!hits.length) return 0;
+function isExplicitAssumedTaxLine(h: IndexedLine): boolean {
+  if (!(h.debito > 0)) return false;
+  const cta = (h.cuenta || "").trim();
+  if (/^2408/.test(cta)) return false;
+  if (/^5315/.test(cta)) return true; // PUC 531520 Impuestos asumidos
+  if (/^(511595|521595|731595)/.test(cta)) return true; // Otros impuestos asumidos
+  if (/^236[578]/.test(cta)) return true; // Reversión/asunción en cuenta de retención
+  const txt = `${h.descripcion || ""} ${h.cuentaNombre || ""} ${h.observacion || ""}`;
+  return /\basumid[oa]s?\b|retenci[oó]n\s+asumid|impuesto\s+asumid|\bretefuente\b|\breteica\b|\breteiva\b/i.test(
+    txt,
+  );
+}
+
+/**
+ * Calcula el valor causado en libros para la factura y detecta automáticamente si en el comprobante
+ * (ej. reembolso de caja menor pagado de contado en efectivo) se contabilizó adicionalmente una
+ * Retención Asumida (PUC 531520 / créditos 2365-2368 / líneas accesorias de retención),
+ * evitando inflar artificialmente el valor en libros cuando Gasto + IVA cuadra al 100% con la DIAN.
+ */
+function evaluateBookAmount(
+  hits: IndexedLine[],
+  dianTotal: number,
+): { amount: number; assumedTaxAmount: number } {
+  if (!hits.length) return { amount: 0, assumedTaxAmount: 0 };
   const byComp = new Map<string, IndexedLine[]>();
   for (const h of hits) {
     const arr = byComp.get(h.base) || [];
     arr.push(h);
     byComp.set(h.base, arr);
   }
+
   const cands: number[] = [];
   for (const lines of byComp.values()) {
     const byAcc = new Map<string, number>();
@@ -617,21 +640,116 @@ function siigoAmount(hits: IndexedLine[], dianTotal: number): number {
     let maxLine = 0;
     let sumDeb = 0;
     let sumCre = 0;
+    let debOperational = 0;
+    let debAssumedExplicit = 0;
+    let retCre = 0;
+
     for (const h of lines) {
       maxLine = Math.max(maxLine, h.amt);
-      byAcc.set(h.cuenta, (byAcc.get(h.cuenta) || 0) + h.amt);
-      sumDeb += h.debito;
-      sumCre += h.credito;
+      byAcc.set(h.cuenta, round2((byAcc.get(h.cuenta) || 0) + h.amt));
+      sumDeb = round2(sumDeb + h.debito);
+      sumCre = round2(sumCre + h.credito);
+
+      if (h.debito > 0) {
+        if (isExplicitAssumedTaxLine(h)) {
+          debAssumedExplicit = round2(debAssumedExplicit + h.debito);
+        } else {
+          debOperational = round2(debOperational + h.debito);
+        }
+      }
+      if (h.credito > 0 && /^236[578]/.test((h.cuenta || "").trim())) {
+        retCre = round2(retCre + h.credito);
+      }
+
       const descKey = (h.descripcion || "").trim().toUpperCase();
       if (descKey) {
-        byDescDeb.set(descKey, (byDescDeb.get(descKey) || 0) + h.debito);
+        byDescDeb.set(descKey, round2((byDescDeb.get(descKey) || 0) + h.debito));
       }
     }
-    cands.push(maxLine, ...byAcc.values(), sumDeb, sumCre, ...byDescDeb.values());
+
+    // 1. Retención asumida explícita (ej. PUC 531520 Impuestos asumidos) donde Gasto + IVA = Total DIAN
+    if (
+      dianTotal > 0 &&
+      debAssumedExplicit > 0 &&
+      debOperational > 0 &&
+      Math.abs(debOperational - dianTotal) <= 5
+    ) {
+      return { amount: debOperational, assumedTaxAmount: debAssumedExplicit };
+    }
+
+    // 2. Retención asumida / Gross-up compensada contra créditos 2365/2367/2368 en el mismo comprobante y NIT
+    if (dianTotal > 0 && retCre > 0 && sumDeb > dianTotal + 5) {
+      const netDebMinusRet = round2(sumDeb - retCre);
+      if (Math.abs(netDebMinusRet - dianTotal) <= 5) {
+        return { amount: netDebMinusRet, assumedTaxAmount: retCre };
+      }
+    }
+
+    // 3. Subconjunto exacto en legalizaciones multilínea (Gasto + IVA + Tasas = Total DIAN, más 1..3 líneas de retención asumida <= 16%)
+    const debLines = lines.filter((h) => h.debito > 0);
+    if (dianTotal > 0 && debLines.length >= 2 && debLines.length <= 14 && sumDeb > dianTotal + 5) {
+      const excess = round2(sumDeb - dianTotal);
+      if (excess > 0 && excess <= dianTotal * 0.16) {
+        const smallNonIva = debLines.filter(
+          (h) => !/^2408/.test((h.cuenta || "").trim()) && h.debito > 0 && h.debito <= excess + 2,
+        );
+        let matchedAssumed = 0;
+
+        // 1 línea de retención asumida
+        for (let a = 0; a < smallNonIva.length && !matchedAssumed; a++) {
+          const s1 = round2(smallNonIva[a].debito);
+          if (Math.abs(s1 - excess) <= 2 && debLines.length - 1 >= 1) {
+            matchedAssumed = s1;
+          }
+        }
+        // 2 líneas (ej. ReteFuente 4% + ReteICA 1% o 12.5‰ como en Lixkap y Metrocar CDA)
+        for (let a = 0; a < smallNonIva.length && !matchedAssumed; a++) {
+          for (let b = a + 1; b < smallNonIva.length && !matchedAssumed; b++) {
+            const s2 = round2(smallNonIva[a].debito + smallNonIva[b].debito);
+            if (Math.abs(s2 - excess) <= 2 && debLines.length - 2 >= 1) {
+              matchedAssumed = s2;
+            }
+          }
+        }
+        // 3 líneas (ej. ReteFuente + ReteICA + ReteIVA)
+        for (let a = 0; a < smallNonIva.length && !matchedAssumed; a++) {
+          for (let b = a + 1; b < smallNonIva.length && !matchedAssumed; b++) {
+            for (let c = b + 1; c < smallNonIva.length && !matchedAssumed; c++) {
+              const s3 = round2(
+                smallNonIva[a].debito + smallNonIva[b].debito + smallNonIva[c].debito,
+              );
+              if (Math.abs(s3 - excess) <= 2 && debLines.length - 3 >= 1) {
+                matchedAssumed = s3;
+              }
+            }
+          }
+        }
+
+        if (matchedAssumed > 0) {
+          const operationalSum = round2(sumDeb - matchedAssumed);
+          const remainingHasExpense = debLines.some(
+            (h) => /^(5|6|7|14|15|17)/.test((h.cuenta || "").trim()) && h.debito > excess / 2,
+          );
+          if (remainingHasExpense && Math.abs(operationalSum - dianTotal) <= 2) {
+            return { amount: operationalSum, assumedTaxAmount: matchedAssumed };
+          }
+        }
+      }
+    }
+
+    cands.push(
+      round2(maxLine),
+      ...byAcc.values(),
+      sumDeb,
+      sumCre,
+      ...byDescDeb.values(),
+    );
   }
+
   const pos = cands.filter((n) => n > 0);
-  if (!pos.length) return 0;
-  return pos.reduce((b, v) => (Math.abs(v - dianTotal) < Math.abs(b - dianTotal) ? v : b));
+  if (!pos.length) return { amount: 0, assumedTaxAmount: 0 };
+  const best = pos.reduce((b, v) => (Math.abs(v - dianTotal) < Math.abs(b - dianTotal) ? v : b));
+  return { amount: round2(best), assumedTaxAmount: 0 };
 }
 
 function uniqueRegistros(hits: IndexedLine[], isDocNC?: boolean): string[] {
@@ -652,47 +770,6 @@ function uniqueRegistros(hits: IndexedLine[], isDocNC?: boolean): string[] {
     .map((h) => h.base)
     .filter(Boolean);
   return [...new Set(purchaseComps.length ? purchaseComps : hits.map((h) => h.base).filter(Boolean))];
-}
-
-function amountsMatch(dianTotal: number, iva: number, siigo: number): boolean {
-  if (siigo <= 0 || dianTotal <= 0) return false;
-  const net = dianTotal - (iva || 0);
-  const base19 = dianTotal / 1.19;
-  const base5 = dianTotal / 1.05;
-  const base8 = dianTotal / 1.08; // Impoconsumo 8% (restaurantes, telefonía móvil)
-  if (
-    closeAmount(siigo, dianTotal) ||
-    (net > 0 && closeAmount(siigo, net)) ||
-    closeAmount(siigo, base19) ||
-    closeAmount(siigo, base5) ||
-    closeAmount(siigo, base8)
-  ) {
-    return true;
-  }
-  const rates = [0.01, 0.025, 0.035, 0.04, 0.044, 0.06, 0.11];
-  for (const r of rates) {
-    if (closeAmount(siigo, dianTotal * (1 - r))) return true;
-    if (net > 0 && closeAmount(siigo, net * (1 - r))) return true;
-  }
-  // Retenciones combinadas comunes en Colombia: ReteFuente (1%, 2.5%, 3.5%, 4%) + ReteIVA (15% del IVA) y ReteICA
-  const ivaVal = iva || (dianTotal - base19);
-  const reteIva = ivaVal * 0.15;
-  for (const r of [0.01, 0.025, 0.035, 0.04]) {
-    const conReteIva = dianTotal - (dianTotal * r) - reteIva;
-    if (closeAmount(siigo, conReteIva)) return true;
-    if (net > 0) {
-      const netConReteIva = net - (net * r) - reteIva;
-      if (closeAmount(siigo, netConReteIva)) return true;
-    }
-  }
-  // ReteICA estándar (4.14, 6.9, 9.66, 11.04 por mil)
-  for (const ica of [0.00414, 0.0069, 0.00966, 0.01104]) {
-    if (closeAmount(siigo, dianTotal * (1 - ica))) return true;
-    for (const r of [0.025, 0.035]) {
-      if (closeAmount(siigo, dianTotal * (1 - r - ica))) return true;
-    }
-  }
-  return false;
 }
 
 function isDocumentoSoporte(doc: DianDoc): boolean {
@@ -792,11 +869,14 @@ function classifyRow(
   const comps = uniqueRegistros(registro, isCreditNote(doc.tipo));
   if (countDuplicateComps(comps, doc, registro, dianDocCountForCp) >= 2) return "duplicado";
   const dianTotal = doc.total || 0;
-  const totalTaxes = (doc.iva || 0) + (doc.inc || 0);
-  if (dianTotal > 0 && amount > 0 && !amountsMatch(dianTotal, totalTaxes, amount)) {
+  if (dianTotal > 0 && amount > 0) {
     const diff = Math.abs(dianTotal - amount);
     const rel = diff / dianTotal;
-    if (diff > 5000 && rel > 0.08) return "diferencia";
+    // Cualquier descuadre real superior a $1.000 COP (y > 0.5%, o > $2.500 COP en facturas grandes)
+    // debe clasificarse como "diferencia" para no ocultar descuadres ni retenciones netas en la tabla
+    if (diff > 1000 && (rel > 0.005 || diff > 2500)) {
+      return "diferencia";
+    }
   }
   return "conciliado";
 }
@@ -987,15 +1067,15 @@ export function conciliar(
     const isNC = isCreditNote(doc.tipo);
     const registro = registroLines(doc, grupo, found.lines);
     const comps = uniqueRegistros(registro, isNC);
-    const totalSiigo = siigoAmount(registro, doc.total || 0);
+    const bookEval = evaluateBookAmount(registro, doc.total || 0);
+    const totalSiigo = bookEval.amount;
+    const assumedTaxAmount = bookEval.assumedTaxAmount;
     let estado = classifyRow(doc, registro, totalSiigo, dianDocCountForCp);
     let alerta = "";
     let matchVia = found.via;
 
     if (estado === "duplicado") {
       alerta = `Aparece en ${comps.length} comprobantes de causación distintos (${comps.join(", ")}).`;
-    } else if (estado === "diferencia") {
-      alerta = `DIAN: $${(doc.total || 0).toLocaleString("es-CO")} vs Libros: $${totalSiigo.toLocaleString("es-CO")}.`;
     } else if (found.score === 40) {
       estado = "posible_typo";
       const token = found.via.replace("posible digitación ", "");
@@ -1003,6 +1083,10 @@ export function conciliar(
       alerta = isPrefMismatch
         ? `En el movimiento aparece ${token} (mismo NIT y valor). Posible error al digitar el prefijo de la factura (esperado: ${doc.prefijo}).`
         : `En el movimiento aparece ${token} (mismo NIT y valor). Posible error al digitar el número de factura.`;
+    } else if (estado === "diferencia") {
+      alerta = `DIAN: $${(doc.total || 0).toLocaleString("es-CO")} vs Libros: $${totalSiigo.toLocaleString("es-CO")}.`;
+    } else if (assumedTaxAmount > 0 && estado === "conciliado") {
+      alerta = `Conciliada al 100% ($${(doc.total || 0).toLocaleString("es-CO")}). En libros incluye retención asumida por $${assumedTaxAmount.toLocaleString("es-CO")} (${comps.join(", ")}).`;
     } else if (isDocumentoSoporte(doc) && comps.length > 1 && estado === "conciliado") {
       const f = stripZeros(doc.folio);
       const emisionComp = comps.find((c) => compFolio(c) === f) || comps[0];
@@ -1014,6 +1098,13 @@ export function conciliar(
     } else if (isNC && comps.some((c) => c.startsWith("U")) && estado === "conciliado") {
       matchVia = "Nota de devolución / ajuste en libros (Comprobante U)";
       alerta = `Registrada en comprobante ${comps.join(", ")} cruzando con la factura correspondiente.`;
+    } else if (
+      estado === "conciliado" &&
+      totalSiigo > 0 &&
+      Math.abs(round2((doc.total || 0) - totalSiigo)) > 0
+    ) {
+      const minorDiff = round2(Math.abs((doc.total || 0) - totalSiigo));
+      alerta = `Conciliada con ajuste menor por redondeo de $${minorDiff.toLocaleString("es-CO")} COP.`;
     }
 
     const prioridad: "audit" | "secundario" =

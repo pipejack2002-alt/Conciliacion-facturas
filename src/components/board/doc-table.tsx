@@ -812,7 +812,7 @@ export function DocTable({
                     <span
                       className={cn(
                         "inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[10px] font-bold border shadow-2xs whitespace-nowrap",
-                        insight.tipo === "contado_exento"
+                        insight.tipo === "contado_exento" || insight.tipo === "retencion_asumida"
                           ? "bg-emerald-50 text-emerald-900 border-emerald-300 dark:bg-emerald-950/60 dark:text-emerald-200 dark:border-emerald-700/60 font-semibold"
                           : insight.tipo === "redondeo"
                           ? "bg-slate-100 text-slate-800 border-slate-300 dark:bg-slate-800 dark:text-slate-200 dark:border-slate-600"
@@ -832,7 +832,7 @@ export function DocTable({
                     >
                       {insight.tipo === "riesgo_fiscal_radian" ? (
                         <AlertTriangle className="size-2.5 shrink-0 text-rose-600 dark:text-rose-400" />
-                      ) : insight.tipo === "contado_exento" ? (
+                      ) : insight.tipo === "contado_exento" || insight.tipo === "retencion_asumida" ? (
                         <ShieldCheck className="size-2.5 shrink-0 text-emerald-600 dark:text-emerald-400" />
                       ) : (
                         <Sparkles className="size-2.5 shrink-0 text-current" />
@@ -1005,10 +1005,18 @@ export function DocTable({
                   <div
                     className={cn(
                       "text-[10px] font-semibold",
-                      r.diferencia === 0 ? "text-ok" : "text-danger",
+                      r.diferencia === 0
+                        ? "text-ok"
+                        : r.estado === "conciliado" && Math.abs(r.diferencia) <= 1000
+                          ? "text-ink-subtle"
+                          : "text-danger",
                     )}
                   >
-                    {r.diferencia === 0 ? "Cuadrado" : `Dif. ${formatMoneyExact(r.diferencia)}`}
+                    {r.diferencia === 0
+                      ? "Cuadrado"
+                      : r.estado === "conciliado" && Math.abs(r.diferencia) <= 1000
+                        ? `Redondeo ${formatMoneyExact(r.diferencia)}`
+                        : `Dif. ${formatMoneyExact(r.diferencia)}`}
                   </div>
                 ) : null}
               </td>
