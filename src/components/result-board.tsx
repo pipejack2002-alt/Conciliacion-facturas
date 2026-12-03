@@ -2017,7 +2017,7 @@ export function ResultBoard() {
           )}
         </div>
       ) : (
-        <div className="mt-4 overflow-x-auto rounded-xl border border-line bg-bg-elevated">
+        <div className="mt-4 overflow-hidden rounded-xl border border-line bg-bg-elevated">
           {filtered.length === 0 ? (
             <Empty tab={tab} />
           ) : (

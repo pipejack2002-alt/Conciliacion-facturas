@@ -1,4 +1,4 @@
-import { useState, useMemo, useEffect, memo, Fragment } from "react";
+import { useState, useMemo, useEffect, useRef, memo, Fragment } from "react";
 import {
   Search,
   Landmark,
@@ -24,6 +24,15 @@ import { AsientoContableModal } from "./asiento-contable-modal";
 import { resolveVoucherFullEntry } from "@/lib/voucher-entry-resolver";
 import { inferBankPucForRow } from "@/lib/puc-classifier";
 import { cn } from "@/lib/cn";
+import {
+  BANK_COLUMN_STORAGE_KEY,
+  BANK_TABLE_COLUMNS,
+} from "@/lib/column-resize";
+import {
+  ColumnResizeHandle,
+  ColumnsLayoutButton,
+} from "@/components/board/column-resize-controls";
+import { useColumnWidths } from "@/components/board/use-column-widths";
 
 export type BankSortField =
   | "estado"
@@ -92,6 +101,20 @@ export const BankTable = memo(function BankTable({
   const [pageSize, setPageSize] = useState<number>(50);
   const [currentPage, setCurrentPage] = useState<number>(1);
   const [expandedRowId, setExpandedRowId] = useState<string | null>(null);
+
+  // Anchos dinámicos e interactivos por columna en Conciliación Bancaria
+  const bankScrollRef = useRef<HTMLDivElement>(null);
+  const {
+    widths: bankColWidths,
+    totalColumnsWidth: totalBankTableWidth,
+    isCustomized: hasCustomBankWidths,
+    setColumnWidth: setBankColWidth,
+    nudgeColumnWidth: nudgeBankColWidth,
+    toggleColumnAutoExpand: toggleBankColAutoExpand,
+    resetAllWidths: resetAllBankWidths,
+    applyPreset: applyBankPreset,
+    fitToContainer: fitBankToContainer,
+  } = useColumnWidths(BANK_COLUMN_STORAGE_KEY, BANK_TABLE_COLUMNS);
 
   // Filtrado de filas (pestañas + búsqueda debounced)
   const filteredRows = useMemo(() => {
@@ -294,7 +317,23 @@ export const BankTable = memo(function BankTable({
           </button>
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex items-center gap-2 flex-wrap">
+          <ColumnsLayoutButton
+            specs={BANK_TABLE_COLUMNS}
+            widths={bankColWidths}
+            isCustomized={hasCustomBankWidths}
+            onStepColumn={nudgeBankColWidth}
+            onSetColumnWidth={setBankColWidth}
+            onToggleAutoExpand={toggleBankColAutoExpand}
+            onApplyPreset={applyBankPreset}
+            onFitToContainer={() => {
+              const containerW = bankScrollRef.current?.clientWidth;
+              if (containerW && containerW > 320) {
+                fitBankToContainer(containerW - 2);
+              }
+            }}
+            onResetAll={resetAllBankWidths}
+          />
           <span className="text-[11px]">Por página:</span>
           <select
             value={pageSize}
@@ -338,145 +377,216 @@ export const BankTable = memo(function BankTable({
 
       {/* Tabla Detallada de Partidas de Conciliación Bancaria */}
       <div className="rounded-2xl border border-line bg-bg-surface overflow-hidden shadow-xs">
-        <div className="overflow-x-auto">
-          <table className="w-full text-left text-xs table-auto">
+        <div ref={bankScrollRef} className="overflow-x-auto">
+          <table
+            className="text-left text-xs table-fixed border-collapse"
+            style={{ width: "100%", minWidth: `${totalBankTableWidth}px` }}
+          >
+            <colgroup>
+              <col style={{ width: `${bankColWidths.estado}px` }} />
+              <col style={{ width: `${bankColWidths.fecha}px` }} />
+              <col style={{ width: `${bankColWidths.descripcion}px` }} />
+              <col style={{ width: `${bankColWidths.referencia}px` }} />
+              <col style={{ width: `${bankColWidths.montoBanco}px` }} />
+              <col style={{ width: `${bankColWidths.montoLibros}px` }} />
+              <col style={{ width: `${bankColWidths.diagnostico}px` }} />
+              <col style={{ width: `${bankColWidths.auditoria}px` }} />
+              <col />
+            </colgroup>
             <thead className="border-b border-line bg-bg-subtle/80 uppercase tracking-wider text-ink-subtle font-semibold select-none">
               <tr>
                 <th
                   onClick={() => handleToggleSort("estado")}
-                  className="px-3.5 py-3 cursor-pointer hover:bg-bg-surface hover:text-ink transition group whitespace-nowrap"
+                  className="relative px-3.5 pr-4 py-3 cursor-pointer hover:bg-bg-surface hover:text-ink transition group whitespace-nowrap overflow-hidden"
                   title="Clic para ordenar por Estado"
                 >
-                  <div className="flex items-center gap-1">
-                    <span>Estado</span>
+                  <div className="flex items-center gap-1 min-w-0">
+                    <span className="truncate">Estado</span>
                     {sortField === "estado" ? (
                       sortDirection === "asc" ? (
-                        <ArrowUp className="size-3.5 text-teal" />
+                        <ArrowUp className="size-3.5 shrink-0 text-teal" />
                       ) : (
-                        <ArrowDown className="size-3.5 text-teal" />
+                        <ArrowDown className="size-3.5 shrink-0 text-teal" />
                       )
                     ) : (
-                      <ArrowUpDown className="size-3 opacity-25 group-hover:opacity-75 transition" />
+                      <ArrowUpDown className="size-3 shrink-0 opacity-25 group-hover:opacity-75 transition" />
                     )}
                   </div>
+                  <ColumnResizeHandle
+                    label={BANK_TABLE_COLUMNS.estado.label}
+                    width={bankColWidths.estado}
+                    spec={BANK_TABLE_COLUMNS.estado}
+                    onResize={(next) => setBankColWidth("estado", next)}
+                    onToggleAutoExpand={() => toggleBankColAutoExpand("estado")}
+                  />
                 </th>
                 <th
                   onClick={() => handleToggleSort("fecha")}
-                  className="px-3.5 py-3 cursor-pointer hover:bg-bg-surface hover:text-ink transition group whitespace-nowrap"
+                  className="relative px-3.5 pr-4 py-3 cursor-pointer hover:bg-bg-surface hover:text-ink transition group whitespace-nowrap overflow-hidden"
                   title="Clic para ordenar por Fecha"
                 >
-                  <div className="flex items-center gap-1">
-                    <span>Fecha</span>
+                  <div className="flex items-center gap-1 min-w-0">
+                    <span className="truncate">Fecha</span>
                     {sortField === "fecha" ? (
                       sortDirection === "asc" ? (
-                        <ArrowUp className="size-3.5 text-teal" />
+                        <ArrowUp className="size-3.5 shrink-0 text-teal" />
                       ) : (
-                        <ArrowDown className="size-3.5 text-teal" />
+                        <ArrowDown className="size-3.5 shrink-0 text-teal" />
                       )
                     ) : (
-                      <ArrowUpDown className="size-3 opacity-25 group-hover:opacity-75 transition" />
+                      <ArrowUpDown className="size-3 shrink-0 opacity-25 group-hover:opacity-75 transition" />
                     )}
                   </div>
+                  <ColumnResizeHandle
+                    label={BANK_TABLE_COLUMNS.fecha.label}
+                    width={bankColWidths.fecha}
+                    spec={BANK_TABLE_COLUMNS.fecha}
+                    onResize={(next) => setBankColWidth("fecha", next)}
+                    onToggleAutoExpand={() => toggleBankColAutoExpand("fecha")}
+                  />
                 </th>
                 <th
                   onClick={() => handleToggleSort("descripcion")}
-                  className="px-3.5 py-3 cursor-pointer hover:bg-bg-surface hover:text-ink transition group"
+                  className="relative px-3.5 pr-4 py-3 cursor-pointer hover:bg-bg-surface hover:text-ink transition group overflow-hidden"
                   title="Clic para ordenar por Descripción"
                 >
-                  <div className="flex items-center gap-1">
-                    <span>Descripción / Concepto</span>
+                  <div className="flex items-center gap-1 min-w-0">
+                    <span className="truncate">Descripción / Concepto</span>
                     {sortField === "descripcion" ? (
                       sortDirection === "asc" ? (
-                        <ArrowUp className="size-3.5 text-teal" />
+                        <ArrowUp className="size-3.5 shrink-0 text-teal" />
                       ) : (
-                        <ArrowDown className="size-3.5 text-teal" />
+                        <ArrowDown className="size-3.5 shrink-0 text-teal" />
                       )
                     ) : (
-                      <ArrowUpDown className="size-3 opacity-25 group-hover:opacity-75 transition" />
+                      <ArrowUpDown className="size-3 shrink-0 opacity-25 group-hover:opacity-75 transition" />
                     )}
                   </div>
+                  <ColumnResizeHandle
+                    label={BANK_TABLE_COLUMNS.descripcion.label}
+                    width={bankColWidths.descripcion}
+                    spec={BANK_TABLE_COLUMNS.descripcion}
+                    onResize={(next) => setBankColWidth("descripcion", next)}
+                    onToggleAutoExpand={() => toggleBankColAutoExpand("descripcion")}
+                  />
                 </th>
                 <th
                   onClick={() => handleToggleSort("referencia")}
-                  className="px-3.5 py-3 cursor-pointer hover:bg-bg-surface hover:text-ink transition group whitespace-nowrap"
+                  className="relative px-3.5 pr-4 py-3 cursor-pointer hover:bg-bg-surface hover:text-ink transition group whitespace-nowrap overflow-hidden"
                   title="Clic para ordenar por Referencia / Documento"
                 >
-                  <div className="flex items-center gap-1">
-                    <span>Referencia</span>
+                  <div className="flex items-center gap-1 min-w-0">
+                    <span className="truncate">Referencia</span>
                     {sortField === "referencia" ? (
                       sortDirection === "asc" ? (
-                        <ArrowUp className="size-3.5 text-teal" />
+                        <ArrowUp className="size-3.5 shrink-0 text-teal" />
                       ) : (
-                        <ArrowDown className="size-3.5 text-teal" />
+                        <ArrowDown className="size-3.5 shrink-0 text-teal" />
                       )
                     ) : (
-                      <ArrowUpDown className="size-3 opacity-25 group-hover:opacity-75 transition" />
+                      <ArrowUpDown className="size-3 shrink-0 opacity-25 group-hover:opacity-75 transition" />
                     )}
                   </div>
+                  <ColumnResizeHandle
+                    label={BANK_TABLE_COLUMNS.referencia.label}
+                    width={bankColWidths.referencia}
+                    spec={BANK_TABLE_COLUMNS.referencia}
+                    onResize={(next) => setBankColWidth("referencia", next)}
+                    onToggleAutoExpand={() => toggleBankColAutoExpand("referencia")}
+                  />
                 </th>
                 <th
                   onClick={() => handleToggleSort("montoBanco")}
-                  className="px-3.5 py-3 text-right cursor-pointer hover:bg-bg-surface hover:text-ink transition group whitespace-nowrap"
+                  className="relative px-3.5 pr-4 py-3 text-right cursor-pointer hover:bg-bg-surface hover:text-ink transition group whitespace-nowrap overflow-hidden"
                   title="Clic para ordenar por Monto de Extracto"
                 >
-                  <div className="flex items-center justify-end gap-1">
-                    <span>Monto Extracto</span>
+                  <div className="flex items-center justify-end gap-1 min-w-0">
+                    <span className="truncate">Monto Extracto</span>
                     {sortField === "montoBanco" ? (
                       sortDirection === "asc" ? (
-                        <ArrowUp className="size-3.5 text-teal" />
+                        <ArrowUp className="size-3.5 shrink-0 text-teal" />
                       ) : (
-                        <ArrowDown className="size-3.5 text-teal" />
+                        <ArrowDown className="size-3.5 shrink-0 text-teal" />
                       )
                     ) : (
-                      <ArrowUpDown className="size-3 opacity-25 group-hover:opacity-75 transition" />
+                      <ArrowUpDown className="size-3 shrink-0 opacity-25 group-hover:opacity-75 transition" />
                     )}
                   </div>
+                  <ColumnResizeHandle
+                    label={BANK_TABLE_COLUMNS.montoBanco.label}
+                    width={bankColWidths.montoBanco}
+                    spec={BANK_TABLE_COLUMNS.montoBanco}
+                    onResize={(next) => setBankColWidth("montoBanco", next)}
+                    onToggleAutoExpand={() => toggleBankColAutoExpand("montoBanco")}
+                  />
                 </th>
                 <th
                   onClick={() => handleToggleSort("montoLibros")}
-                  className="px-3.5 py-3 text-right cursor-pointer hover:bg-bg-surface hover:text-ink transition group whitespace-nowrap"
+                  className="relative px-3.5 pr-4 py-3 text-right cursor-pointer hover:bg-bg-surface hover:text-ink transition group whitespace-nowrap overflow-hidden"
                   title="Clic para ordenar por Monto en Libros"
                 >
-                  <div className="flex items-center justify-end gap-1">
-                    <span>Monto Libros</span>
+                  <div className="flex items-center justify-end gap-1 min-w-0">
+                    <span className="truncate">Monto Libros</span>
                     {sortField === "montoLibros" ? (
                       sortDirection === "asc" ? (
-                        <ArrowUp className="size-3.5 text-teal" />
+                        <ArrowUp className="size-3.5 shrink-0 text-teal" />
                       ) : (
-                        <ArrowDown className="size-3.5 text-teal" />
+                        <ArrowDown className="size-3.5 shrink-0 text-teal" />
                       )
                     ) : (
-                      <ArrowUpDown className="size-3 opacity-25 group-hover:opacity-75 transition" />
+                      <ArrowUpDown className="size-3 shrink-0 opacity-25 group-hover:opacity-75 transition" />
                     )}
                   </div>
+                  <ColumnResizeHandle
+                    label={BANK_TABLE_COLUMNS.montoLibros.label}
+                    width={bankColWidths.montoLibros}
+                    spec={BANK_TABLE_COLUMNS.montoLibros}
+                    onResize={(next) => setBankColWidth("montoLibros", next)}
+                    onToggleAutoExpand={() => toggleBankColAutoExpand("montoLibros")}
+                  />
                 </th>
                 <th
                   onClick={() => handleToggleSort("diagnostico")}
-                  className="px-3.5 py-3 cursor-pointer hover:bg-bg-surface hover:text-ink transition group whitespace-nowrap"
+                  className="relative px-3.5 pr-4 py-3 cursor-pointer hover:bg-bg-surface hover:text-ink transition group whitespace-nowrap overflow-hidden"
                   title="Clic para ordenar por Diagnóstico Contable"
                 >
-                  <div className="flex items-center gap-1">
-                    <span>Diagnóstico Contable</span>
+                  <div className="flex items-center gap-1 min-w-0">
+                    <span className="truncate">Diagnóstico Contable</span>
                     {sortField === "diagnostico" ? (
                       sortDirection === "asc" ? (
-                        <ArrowUp className="size-3.5 text-teal" />
+                        <ArrowUp className="size-3.5 shrink-0 text-teal" />
                       ) : (
-                        <ArrowDown className="size-3.5 text-teal" />
+                        <ArrowDown className="size-3.5 shrink-0 text-teal" />
                       )
                     ) : (
-                      <ArrowUpDown className="size-3 opacity-25 group-hover:opacity-75 transition" />
+                      <ArrowUpDown className="size-3 shrink-0 opacity-25 group-hover:opacity-75 transition" />
                     )}
                   </div>
+                  <ColumnResizeHandle
+                    label={BANK_TABLE_COLUMNS.diagnostico.label}
+                    width={bankColWidths.diagnostico}
+                    spec={BANK_TABLE_COLUMNS.diagnostico}
+                    onResize={(next) => setBankColWidth("diagnostico", next)}
+                    onToggleAutoExpand={() => toggleBankColAutoExpand("diagnostico")}
+                  />
                 </th>
-                <th className="px-3.5 py-3 text-center whitespace-nowrap">
-                  Auditoría / Asiento
+                <th className="relative px-3.5 pr-4 py-3 text-center whitespace-nowrap overflow-hidden">
+                  <span className="truncate block">Auditoría / Asiento</span>
+                  <ColumnResizeHandle
+                    label={BANK_TABLE_COLUMNS.auditoria.label}
+                    width={bankColWidths.auditoria}
+                    spec={BANK_TABLE_COLUMNS.auditoria}
+                    onResize={(next) => setBankColWidth("auditoria", next)}
+                    onToggleAutoExpand={() => toggleBankColAutoExpand("auditoria")}
+                  />
                 </th>
+                <th className="p-0" aria-hidden="true" />
               </tr>
             </thead>
             <tbody className="divide-y divide-line/60">
               {filteredRows.length === 0 ? (
                 <tr>
-                  <td colSpan={8} className="px-4 py-12 text-center text-xs text-ink-muted">
+                  <td colSpan={9} className="px-4 py-12 text-center text-xs text-ink-muted">
                     {extractoItemsCount === 0 && effectiveMovLinesCount === 0 ? (
                       <div className="flex flex-col items-center justify-center gap-3">
                         <Landmark className="size-8 text-teal opacity-60" />
@@ -504,7 +614,7 @@ export const BankTable = memo(function BankTable({
                   return (
                     <Fragment key={r.id}>
                       <tr className="hover:bg-bg-subtle/40 transition">
-                        <td className="px-3.5 py-2.5 whitespace-nowrap">
+                        <td className="px-3.5 py-2.5 whitespace-nowrap overflow-hidden">
                           <span
                             className={cn(
                               "inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 text-xs font-bold border shadow-2xs whitespace-nowrap shrink-0",
@@ -564,12 +674,12 @@ export const BankTable = memo(function BankTable({
                               : "Por Registrar"}
                           </span>
                         </td>
-                        <td className="px-3.5 py-2.5 font-mono text-ink-muted whitespace-nowrap">
+                        <td className="px-3.5 py-2.5 font-mono text-ink-muted whitespace-nowrap overflow-hidden truncate">
                           {formatDate(r.fecha)}
                         </td>
                         <td
                           onClick={() => setExpandedRowId(isExpanded ? null : r.id)}
-                          className="px-3.5 py-2.5 font-medium text-ink max-w-72 lg:max-w-80 cursor-pointer group"
+                          className="px-3.5 py-2.5 font-medium text-ink overflow-hidden cursor-pointer group"
                           title="Clic para abrir el detalle y asiento contable"
                         >
                           <div className="flex items-center justify-between gap-1.5 min-w-0">
@@ -590,21 +700,21 @@ export const BankTable = memo(function BankTable({
                             )}
                           </div>
                         </td>
-                        <td className="px-3.5 py-2.5 font-mono text-ink-subtle whitespace-nowrap max-w-28 truncate" title={r.referencia}>
+                        <td className="px-3.5 py-2.5 font-mono text-ink-subtle whitespace-nowrap overflow-hidden truncate" title={r.referencia}>
                           {r.referencia || "—"}
                         </td>
-                        <td className="px-3.5 py-2.5 font-mono font-bold text-right text-ink whitespace-nowrap">
+                        <td className="px-3.5 pr-4 py-2.5 font-mono font-bold text-right text-ink whitespace-nowrap overflow-hidden truncate">
                           {r.montoBanco > 0 ? formatMoneyExact(r.montoBanco) : "—"}
                         </td>
-                        <td className="px-3.5 py-2.5 font-mono font-bold text-right text-ink whitespace-nowrap">
+                        <td className="px-3.5 pr-4 py-2.5 font-mono font-bold text-right text-ink whitespace-nowrap overflow-hidden truncate">
                           {r.montoLibros > 0 ? formatMoneyExact(r.montoLibros) : "—"}
                         </td>
-                        <td className="px-3.5 py-2.5 text-ink-muted leading-tight max-w-64 lg:max-w-72">
-                          <div className="text-xs leading-snug line-clamp-2 hover:line-clamp-none transition-all cursor-pointer whitespace-normal break-words" title={r.nota}>
+                        <td className="px-3.5 py-2.5 text-ink-muted leading-tight overflow-hidden">
+                          <div className="text-xs leading-snug line-clamp-2 hover:line-clamp-none transition-all cursor-pointer whitespace-normal break-words w-full" title={r.nota}>
                             {r.nota}
                           </div>
                         </td>
-                        <td className="px-3.5 py-2.5 text-center whitespace-nowrap">
+                        <td className="px-3.5 py-2.5 text-center whitespace-nowrap overflow-hidden">
                           {r.itemsLibrosLote && r.itemsLibrosLote.length > 0 ? (
                             <button
                               type="button"
@@ -649,12 +759,13 @@ export const BankTable = memo(function BankTable({
                             </button>
                           )}
                         </td>
+                        <td className="p-0" aria-hidden="true" />
                       </tr>
 
                       {/* Fila Expandida de Auditoría y Rastreo */}
                       {isExpanded && (
                         <tr className="bg-bg-subtle/50 border-b border-line animate-in fade-in duration-150">
-                          <td colSpan={8} className="p-3.5">
+                          <td colSpan={9} className="p-3.5">
                             {r.itemsLibrosLote && r.itemsLibrosLote.length > 0 ? (
                               <div className="rounded-xl border border-purple-300 bg-purple-50/50 dark:bg-purple-950/30 dark:border-purple-800 p-4 space-y-3 shadow-2xs">
                                 <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-2 border-b border-purple-200 dark:border-purple-800 pb-2">
@@ -1011,9 +1122,10 @@ export const BankTable = memo(function BankTable({
                       );
                     })()}
                   </td>
-                  <td className="py-3 px-4 text-center text-[11px] text-ink-muted font-medium">
+                  <td className="py-3 px-4 text-center text-[11px] text-ink-muted font-medium overflow-hidden truncate">
                     Suma del filtro
                   </td>
+                  <td className="p-0" aria-hidden="true" />
                 </tr>
               </tfoot>
             )}

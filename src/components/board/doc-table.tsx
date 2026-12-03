@@ -1,12 +1,19 @@
-import { useMemo, useState, useEffect } from "react";
-import { ArrowUp, ArrowDown, AlertTriangle, Sparkles, Copy, ShieldCheck, Download, Loader2 } from "lucide-react";
+import { useMemo, useState, useEffect, useRef } from "react";
+import { ArrowUp, ArrowDown, AlertTriangle, Sparkles, Copy, ShieldCheck, Download, Loader2, MoveHorizontal } from "lucide-react";
 import { BadgeEstado } from "../badge-estado";
 import { reviewOf, useConciliacion, type Review } from "@/lib/store";
 import { daysAgo, formatDate, formatMoneyExact } from "@/lib/format";
 import { getTaxInsight } from "@/lib/tax-insights";
 import type { ConciliacionRow, EstadoConciliacion } from "@/lib/types";
 import { cn } from "@/lib/cn";
+import {
+  DOC_COLUMN_STORAGE_KEY,
+  DOC_TABLE_COLUMNS,
+  type DocColumnKey,
+} from "@/lib/column-resize";
 import { ColumnHeader } from "./column-header";
+import { ColumnsLayoutButton } from "./column-resize-controls";
+import { useColumnWidths } from "./use-column-widths";
 import { CopyButton, getInitials } from "./board-utils";
 import { TablePagination } from "./table-pagination";
 import { BatchActionsBar } from "./batch-actions-bar";
@@ -55,6 +62,37 @@ export function DocTable({
 
   // Selección múltiple para acciones masivas (Batch Actions)
   const [selectedBatchIds, setSelectedBatchIds] = useState<Set<string>>(new Set());
+
+  // Anchos dinámicos e interactivos por columna con persistencia local
+  const scrollContainerRef = useRef<HTMLDivElement>(null);
+  const {
+    widths: colWidths,
+    totalColumnsWidth,
+    isCustomized: hasCustomWidths,
+    setColumnWidth,
+    nudgeColumnWidth,
+    toggleColumnAutoExpand,
+    resetColumnWidth,
+    resetAllWidths,
+    applyPreset,
+    fitToContainer,
+  } = useColumnWidths(DOC_COLUMN_STORAGE_KEY, DOC_TABLE_COLUMNS);
+
+  const checkboxColWidth = compact ? 0 : 38;
+  const totalTableWidth = totalColumnsWidth + checkboxColWidth;
+
+  function getResizeProps(col: DocColumnKey) {
+    return {
+      width: colWidths[col],
+      resizeSpec: DOC_TABLE_COLUMNS[col],
+      hasAnyCustomWidth: hasCustomWidths,
+      onResize: (next: number) => setColumnWidth(col, next),
+      onStepWidth: (dir: "increase" | "decrease") => nudgeColumnWidth(col, dir),
+      onToggleAutoExpand: () => toggleColumnAutoExpand(col),
+      onResetWidth: () => resetColumnWidth(col),
+      onResetAllWidths: resetAllWidths,
+    };
+  }
 
   // Reset de página y selección al cambiar datos o filtros
   useEffect(() => {
@@ -114,43 +152,75 @@ export function DocTable({
 
   return (
     <div className="relative">
-      <table className="w-full min-w-[820px] text-left text-sm table-auto">
-        <colgroup>
-          {!compact && <col className="w-[36px]" />}
-          <col className="w-[15%] min-w-[125px]" />
-          <col className="w-[13%] min-w-[110px]" />
-          <col className="w-[31%] min-w-[185px]" />
-          <col className="w-[9%] min-w-[80px]" />
-          <col className="w-[8%] min-w-[75px]" />
-          <col className="w-[11%] min-w-[105px]" />
-          <col className="w-[10%] min-w-[105px]" />
-        </colgroup>
-        {!compact ? (
-          <thead className="sticky top-0 z-10 border-b border-line bg-bg-surface/95 backdrop-blur text-[11px] sm:text-xs uppercase tracking-wider text-ink-subtle shadow-xs">
-            <tr>
-              {!compact && (
-                <th className="w-[36px] px-2 py-3 text-center">
-                  <input
-                    type="checkbox"
-                    checked={paginatedRows.length > 0 && paginatedRows.every((r) => selectedBatchIds.has(r.id))}
-                    onChange={(e) => {
-                      const next = new Set(selectedBatchIds);
-                      if (e.target.checked) {
-                        paginatedRows.forEach((r) => next.add(r.id));
-                      } else {
-                        paginatedRows.forEach((r) => next.delete(r.id));
-                      }
-                      setSelectedBatchIds(next);
-                    }}
-                    className="size-3.5 rounded border-line text-teal focus:ring-teal cursor-pointer accent-teal"
-                    title="Seleccionar todas las visibles en esta página"
-                  />
-                </th>
-              )}
-              <ColumnHeader
-                columnKey="estado"
-                title="ESTADO"
-                className="w-[15%] min-w-[125px]"
+      {!compact && (
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line/70 bg-bg-subtle/35 px-3 py-1.5 text-[11px] text-ink-subtle">
+          <span className="inline-flex items-center gap-1.5">
+            <MoveHorizontal className="size-3.5 text-teal shrink-0" />
+            <span>
+              Arrastra los bordes <strong className="font-semibold text-ink">↔</strong> de cada encabezado (o doble clic) para ampliar o disminuir columnas
+            </span>
+          </span>
+          <ColumnsLayoutButton
+            specs={DOC_TABLE_COLUMNS}
+            widths={colWidths}
+            isCustomized={hasCustomWidths}
+            onStepColumn={nudgeColumnWidth}
+            onSetColumnWidth={setColumnWidth}
+            onToggleAutoExpand={toggleColumnAutoExpand}
+            onApplyPreset={applyPreset}
+            onFitToContainer={() => {
+              const containerW = scrollContainerRef.current?.clientWidth;
+              if (containerW && containerW > 320) {
+                fitToContainer(containerW - checkboxColWidth - 2);
+              }
+            }}
+            onResetAll={resetAllWidths}
+          />
+        </div>
+      )}
+
+      <div ref={scrollContainerRef} className="overflow-x-auto">
+        <table
+          className="text-left text-sm table-fixed border-collapse"
+          style={{ width: "100%", minWidth: `${totalTableWidth}px` }}
+        >
+          <colgroup>
+            {!compact && <col style={{ width: `${checkboxColWidth}px` }} />}
+            <col style={{ width: `${colWidths.estado}px` }} />
+            <col style={{ width: `${colWidths.documento}px` }} />
+            <col style={{ width: `${colWidths.proveedor}px` }} />
+            <col style={{ width: `${colWidths.cufe}px` }} />
+            <col style={{ width: `${colWidths.fecha}px` }} />
+            <col style={{ width: `${colWidths.dian}px` }} />
+            <col style={{ width: `${colWidths.libros}px` }} />
+            <col />
+          </colgroup>
+          {!compact ? (
+            <thead className="sticky top-0 z-10 border-b border-line bg-bg-surface/95 backdrop-blur text-[11px] sm:text-xs uppercase tracking-wider text-ink-subtle shadow-xs">
+              <tr>
+                {!compact && (
+                  <th className="w-[38px] px-2 py-2.5 text-center border-r border-line/40">
+                    <input
+                      type="checkbox"
+                      checked={paginatedRows.length > 0 && paginatedRows.every((r) => selectedBatchIds.has(r.id))}
+                      onChange={(e) => {
+                        const next = new Set(selectedBatchIds);
+                        if (e.target.checked) {
+                          paginatedRows.forEach((r) => next.add(r.id));
+                        } else {
+                          paginatedRows.forEach((r) => next.delete(r.id));
+                        }
+                        setSelectedBatchIds(next);
+                      }}
+                      className="size-3.5 rounded border-line text-teal focus:ring-teal cursor-pointer accent-teal"
+                      title="Seleccionar todas las visibles en esta página"
+                    />
+                  </th>
+                )}
+                <ColumnHeader
+                  columnKey="estado"
+                  title="ESTADO"
+                  {...getResizeProps("estado")}
               renderFilter={(close) => (
                 <div className="space-y-3">
                   <div className="flex items-center justify-between border-b border-line pb-2">
@@ -246,7 +316,8 @@ export function DocTable({
             <ColumnHeader
               columnKey="documento"
               title="DOCUMENTO"
-              className="w-[13%] min-w-[110px] whitespace-nowrap"
+              className="whitespace-nowrap"
+              {...getResizeProps("documento")}
               renderFilter={(close) => (
                 <div className="space-y-3">
                   <div className="flex items-center justify-between border-b border-line pb-2">
@@ -344,7 +415,7 @@ export function DocTable({
             <ColumnHeader
               columnKey="proveedor"
               title="PROVEEDOR / CLIENTE"
-              className="w-[32%] min-w-[190px]"
+              {...getResizeProps("proveedor")}
               renderFilter={(close) => (
                 <div className="space-y-3">
                   <div className="flex items-center justify-between border-b border-line pb-2">
@@ -421,7 +492,7 @@ export function DocTable({
             <ColumnHeader
               columnKey="cufe"
               title="CUFE"
-              className="w-[10%] min-w-[85px]"
+              {...getResizeProps("cufe")}
               renderFilter={(close) => (
                 <div className="space-y-3">
                   <div className="flex items-center justify-between border-b border-line pb-2">
@@ -519,7 +590,8 @@ export function DocTable({
             <ColumnHeader
               columnKey="fecha"
               title="FECHA"
-              className="w-[9%] min-w-[80px] whitespace-nowrap"
+              className="whitespace-nowrap"
+              {...getResizeProps("fecha")}
               renderFilter={(close) => (
                 <div className="space-y-3">
                   <div className="flex items-center justify-between border-b border-line pb-2">
@@ -616,7 +688,8 @@ export function DocTable({
               columnKey="dian"
               title="DIAN"
               align="right"
-              className="w-[11%] min-w-[110px] whitespace-nowrap"
+              className="whitespace-nowrap"
+              {...getResizeProps("dian")}
               renderFilter={(close) => (
                 <div className="space-y-3">
                   <div className="flex items-center justify-between border-b border-line pb-2">
@@ -710,7 +783,8 @@ export function DocTable({
               columnKey="libros"
               title="LIBROS"
               align="right"
-              className="w-[10%] min-w-[110px] whitespace-nowrap"
+              className="whitespace-nowrap"
+              {...getResizeProps("libros")}
               renderFilter={(close) => (
                 <div className="space-y-3">
                   <div className="flex items-center justify-between border-b border-line pb-2">
@@ -759,6 +833,7 @@ export function DocTable({
                 </div>
               )}
             />
+            <th className="p-0" aria-hidden="true" />
           </tr>
         </thead>
       ) : null}
@@ -784,7 +859,7 @@ export function DocTable({
               )}
             >
               {!compact && (
-                <td className="w-[36px] px-2 py-2 text-center" onClick={(e) => e.stopPropagation()}>
+                <td className="w-[38px] px-2 py-2 text-center align-top" onClick={(e) => e.stopPropagation()}>
                   <input
                     type="checkbox"
                     checked={selectedBatchIds.has(r.id)}
@@ -798,9 +873,9 @@ export function DocTable({
                   />
                 </td>
               )}
-              <td className="px-2.5 py-2 min-w-[125px]">
-                <div className="flex flex-col items-start gap-1">
-                  <div className="flex items-center gap-1 flex-wrap">
+              <td className="px-2.5 py-2 overflow-hidden align-top">
+                <div className="flex flex-col items-start gap-1 min-w-0">
+                  <div className="flex items-center gap-1 flex-wrap max-w-full">
                     <BadgeEstado estado={r.estado} />
                     {done ? (
                       <span className="text-[10px] font-semibold text-ok">
@@ -811,7 +886,7 @@ export function DocTable({
                   {insight && (
                     <span
                       className={cn(
-                        "inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[10px] font-bold border shadow-2xs whitespace-nowrap",
+                        "inline-flex items-center gap-1 max-w-full rounded px-1.5 py-0.5 text-[10px] font-bold border shadow-2xs",
                         insight.tipo === "contado_exento" || insight.tipo === "retencion_asumida"
                           ? "bg-emerald-50 text-emerald-900 border-emerald-300 dark:bg-emerald-950/60 dark:text-emerald-200 dark:border-emerald-700/60 font-semibold"
                           : insight.tipo === "redondeo"
@@ -837,17 +912,17 @@ export function DocTable({
                       ) : (
                         <Sparkles className="size-2.5 shrink-0 text-current" />
                       )}
-                      {insight.etiqueta}
+                      <span className="truncate">{insight.etiqueta}</span>
                     </span>
                   )}
                 </div>
               </td>
-              <td className="px-2.5 py-2 min-w-[110px] whitespace-nowrap">
-                <div className="flex items-center gap-1.5 whitespace-nowrap">
+              <td className="px-2.5 py-2 overflow-hidden align-top whitespace-nowrap">
+                <div className="flex items-center gap-1.5 min-w-0">
                   <HighlightedText
                     text={r.numero || "—"}
                     query={query}
-                    className="font-bold tabular-nums select-text text-ink text-xs sm:text-sm tracking-tight"
+                    className="font-bold tabular-nums select-text text-ink text-xs sm:text-sm tracking-tight truncate"
                   />
                   {r.numero && (
                     <CopyButton
@@ -861,14 +936,14 @@ export function DocTable({
                   )}
                 </div>
               </td>
-              <td className="px-2.5 py-2 min-w-[190px]">
-                <div className="flex items-start gap-2">
+              <td className="px-2.5 py-2 overflow-hidden align-top">
+                <div className="flex items-start gap-2 min-w-0">
                   <div className="flex size-6 shrink-0 items-center justify-center rounded bg-teal-soft/80 text-[9px] font-bold text-teal shadow-2xs mt-0.5">
                     {getInitials(r.nombreContraparte)}
                   </div>
                   <div className="min-w-0 flex-1">
-                    <div className="flex items-center gap-1.5">
-                      <div className="max-w-50 sm:max-w-65 truncate font-semibold text-ink text-xs select-text" title={r.nombreContraparte}>
+                    <div className="flex items-center gap-1.5 min-w-0">
+                      <div className="min-w-0 flex-1 truncate font-semibold text-ink text-xs select-text" title={r.nombreContraparte}>
                         <HighlightedText text={r.nombreContraparte || "—"} query={query} />
                       </div>
                       {r.nombreContraparte && (
@@ -882,11 +957,11 @@ export function DocTable({
                         </CopyButton>
                       )}
                     </div>
-                    <div className="flex items-center gap-1.5 mt-0.5">
+                    <div className="flex items-center gap-1.5 mt-0.5 min-w-0">
                       <HighlightedText
                         text={r.nitContraparte}
                         query={query}
-                        className="font-mono text-[11px] text-ink-subtle font-medium select-text"
+                        className="font-mono text-[11px] text-ink-subtle font-medium select-text truncate"
                       />
                       {r.nitContraparte && (
                         <CopyButton
@@ -897,7 +972,7 @@ export function DocTable({
                       )}
                     </div>
                     {r.linked.length ? (
-                      <div className="mt-0.5 text-[11px] text-info font-medium truncate max-w-65" title={r.linked.map((l) => l.numero).join(", ")}>
+                      <div className="mt-0.5 text-[11px] text-info font-medium truncate w-full" title={r.linked.map((l) => l.numero).join(", ")}>
                         {r.estado === "solo_siigo" ? "DIAN: " : "Cruza con: "}
                         {r.linked.map((l) => l.numero).join(", ")}
                       </div>
@@ -905,7 +980,7 @@ export function DocTable({
                     {r.alerta ? (
                       r.estado === "posible_typo" ? (
                         <div
-                          className="mt-1 inline-flex items-center gap-1 rounded-md bg-amber-50 dark:bg-amber-950/60 px-2 py-0.5 text-[11px] font-medium text-amber-900 dark:text-amber-200 border border-amber-200/90 dark:border-amber-700/60 leading-snug select-text max-w-80 shadow-2xs"
+                          className="mt-1 inline-flex items-center gap-1 rounded-md bg-amber-50 dark:bg-amber-950/60 px-2 py-0.5 text-[11px] font-medium text-amber-900 dark:text-amber-200 border border-amber-200/90 dark:border-amber-700/60 leading-snug select-text max-w-full shadow-2xs"
                           title={r.alerta}
                         >
                           <Sparkles className="size-3 text-amber-600 dark:text-amber-400 shrink-0" />
@@ -913,7 +988,7 @@ export function DocTable({
                         </div>
                       ) : (
                         <div
-                          className="mt-0.5 line-clamp-2 text-[11px] text-amber-800 dark:text-amber-300 font-medium leading-snug select-text max-w-75"
+                          className="mt-0.5 line-clamp-2 text-[11px] text-amber-800 dark:text-amber-300 font-medium leading-snug select-text w-full"
                           title={r.alerta}
                         >
                           {r.alerta}
@@ -923,17 +998,17 @@ export function DocTable({
                   </div>
                 </div>
               </td>
-              <td className="px-2 py-2 min-w-[125px]">
+              <td className="px-2 py-2 overflow-hidden align-top">
                 {r.cufe ? (() => {
                   const isDownloading = Boolean(downloadingIds?.has(r.id));
                   const isUnlockedReady = Boolean(unlockedCufes?.has(r.cufe.toLowerCase()));
                   return (
-                    <div className="flex items-center gap-1" onClick={(e) => e.stopPropagation()}>
+                    <div className="flex items-center justify-between gap-1 min-w-0" onClick={(e) => e.stopPropagation()}>
                       <CopyButton
                         text={r.cufe}
                         label="Copiar CUFE"
                         successMessage="CUFE copiado al portapapeles"
-                        className="group inline-flex items-center gap-1 max-w-[4.6rem] truncate rounded px-1 py-0.5 font-mono text-[10px] text-ink-muted hover:bg-teal-soft hover:text-teal transition cursor-pointer"
+                        className="group inline-flex items-center gap-1 min-w-0 flex-1 truncate rounded px-1 py-0.5 font-mono text-[10px] text-ink-muted hover:bg-teal-soft hover:text-teal transition cursor-pointer"
                       >
                         <Copy className="size-2.5 shrink-0 opacity-40 group-hover:opacity-100 transition-opacity" />
                         <span className="truncate">{r.cufe}</span>
@@ -981,30 +1056,30 @@ export function DocTable({
                   <span className="text-ink-subtle text-xs">—</span>
                 )}
               </td>
-              <td className="px-2 py-2 min-w-[80px] whitespace-nowrap tabular-nums text-ink-muted text-xs">
-                <div>{formatDate(r.fecha)}</div>
+              <td className="px-2 py-2 overflow-hidden align-top whitespace-nowrap tabular-nums text-ink-muted text-xs">
+                <div className="truncate">{formatDate(r.fecha)}</div>
                 {dias != null ? (
-                  <div className={cn("text-[10px] font-medium", dias > 30 ? "text-danger" : "text-ink-subtle")}>
+                  <div className={cn("text-[10px] font-medium truncate", dias > 30 ? "text-danger" : "text-ink-subtle")}>
                     {dias} {dias === 1 ? "día" : "días"}
                   </div>
                 ) : null}
               </td>
-              <td className="px-2.5 py-2 min-w-[110px] whitespace-nowrap text-right tabular-nums">
-                <div className="font-semibold text-ink text-xs sm:text-sm">{formatMoneyExact(r.totalDian)}</div>
+              <td className="px-2.5 pr-3.5 py-2 overflow-hidden align-top whitespace-nowrap text-right tabular-nums">
+                <div className="font-semibold text-ink text-xs sm:text-sm truncate">{formatMoneyExact(r.totalDian)}</div>
                 {r.iva ? (
-                  <div className="text-[10px] text-ink-subtle" title="IVA en DIAN">
+                  <div className="text-[10px] text-ink-subtle truncate" title="IVA en DIAN">
                     IVA {formatMoneyExact(r.iva)}
                   </div>
                 ) : null}
               </td>
-              <td className="px-2.5 py-2 min-w-[110px] whitespace-nowrap text-right tabular-nums">
-                <div className="font-semibold text-ink text-xs sm:text-sm">
+              <td className="px-2.5 pr-3.5 py-2 overflow-hidden align-top whitespace-nowrap text-right tabular-nums">
+                <div className="font-semibold text-ink text-xs sm:text-sm truncate">
                   {r.hits.length ? formatMoneyExact(r.totalSiigo) : "—"}
                 </div>
                 {r.hits.length ? (
                   <div
                     className={cn(
-                      "text-[10px] font-semibold",
+                      "text-[10px] font-semibold truncate",
                       r.diferencia === 0
                         ? "text-ok"
                         : r.estado === "conciliado" && Math.abs(r.diferencia) <= 1000
@@ -1020,6 +1095,7 @@ export function DocTable({
                   </div>
                 ) : null}
               </td>
+              <td className="p-0" aria-hidden="true" />
             </tr>
           );
         })}
@@ -1035,25 +1111,27 @@ export function DocTable({
               <td colSpan={!compact ? 6 : 5} className="px-3 py-2.5 text-right">
                 <span className="font-semibold text-ink">Totales visibles ({rows.length} {rows.length === 1 ? "registro" : "registros"})</span>
               </td>
-              <td className="px-2.5 py-2.5 text-right font-mono whitespace-nowrap">
-                <div className="font-bold text-ink">{footer}</div>
+              <td className="px-2.5 pr-3.5 py-2.5 text-right font-mono whitespace-nowrap overflow-hidden">
+                <div className="font-bold text-ink truncate">{footer}</div>
                 {totalIvaVis > 0 && (
-                  <div className="text-[10px] text-ink-subtle">IVA {formatMoneyExact(totalIvaVis)}</div>
+                  <div className="text-[10px] text-ink-subtle truncate">IVA {formatMoneyExact(totalIvaVis)}</div>
                 )}
               </td>
-              <td className="px-2.5 py-2.5 text-right font-mono whitespace-nowrap">
-                <div className="font-bold text-ink">{totalLibrosVis > 0 ? formatMoneyExact(totalLibrosVis) : "—"}</div>
+              <td className="px-2.5 pr-3.5 py-2.5 text-right font-mono whitespace-nowrap overflow-hidden">
+                <div className="font-bold text-ink truncate">{totalLibrosVis > 0 ? formatMoneyExact(totalLibrosVis) : "—"}</div>
                 {totalLibrosVis > 0 && (
-                  <div className={cn("text-[10px] font-semibold", difVis === 0 ? "text-ok" : "text-danger")}>
+                  <div className={cn("text-[10px] font-semibold truncate", difVis === 0 ? "text-ok" : "text-danger")}>
                     {difVis === 0 ? "Cuadrado" : `Dif. ${formatMoneyExact(difVis)}`}
                   </div>
                 )}
               </td>
+              <td className="p-0" aria-hidden="true" />
             </tr>
           </tfoot>
         );
       })() : null}
-    </table>
+      </table>
+    </div>
 
     {!compact && (
       <TablePagination
