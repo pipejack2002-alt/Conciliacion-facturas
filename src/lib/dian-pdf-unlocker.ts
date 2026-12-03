@@ -1,5 +1,9 @@
 import { getDocumentProxy, extractText } from "unpdf";
-import { decryptPdfNativeBytes } from "./pdf-native-decrypt.ts";
+import {
+  decryptPdfNativeBytes,
+  inspectPdfOpenPasswordRequirement,
+  type PdfPasswordInspection,
+} from "./pdf-native-decrypt.ts";
 import {
   EXTENSION_VERSION,
   EXTENSION_MANIFEST_JSON,
@@ -9,7 +13,19 @@ import {
   EXTENSION_APP_BRIDGE_JS,
 } from "./dian-extension-source.ts";
 
-export { EXTENSION_VERSION };
+export { EXTENSION_VERSION, inspectPdfOpenPasswordRequirement, type PdfPasswordInspection };
+
+/**
+ * Determina con precisión binaria y sin modificar el archivo si un PDF exige contraseña al abrirse.
+ * Los PDFs normales o con solo restricción de edición/propietario (ej. RUT DIAN, extractos, Cámara de Comercio)
+ * devuelven `false` para que el vigilante de carpeta los deje 100% intactos.
+ */
+export async function doesPdfRequireOpenPassword(
+  pdfBuffer: ArrayBuffer | Uint8Array,
+): Promise<boolean> {
+  const inspection = await inspectPdfOpenPasswordRequirement(pdfBuffer);
+  return inspection.isValidPdf && inspection.isCompletePdf && inspection.requiresOpenPassword;
+}
 
 export const DIAN_SEARCH_DOCUMENT_URL =
   "https://catalogo-vpfe.dian.gov.co/User/SearchDocument";

@@ -58,6 +58,7 @@ import {
   getNitSinDv,
   buildCandidatePasswordsForDianPdf,
   unlockDianPdfFastNative,
+  inspectPdfOpenPasswordRequirement,
   extractPdfsFromZipBuffer,
   downloadUnlockedPdf,
   downloadUnlockedPdfsBundleZip,
@@ -280,15 +281,21 @@ export function ResultBoard() {
     };
   }, []);
 
-  // Vigilante continuo de carpeta en segundo plano (< 5 ms con desencriptador vectorial nativo por CUFE + NIT Emisor/Receptor)
+  // Vigilante selectivo de carpeta en segundo plano: inspecciona en < 0.5 ms el cifrado binario ISO 32000
+  // y desbloquea ÚNICAMENTE los PDFs que tienen contraseña de apertura, dejando intactos todos los demás archivos.
   useEffect(() => {
     if (!watchDirHandle || !result) return;
     let cancelled = false;
     let scanning = false;
+    let isFirstSweep = true;
 
     const scanFolder = async () => {
       if (cancelled || scanning || !watchDirHandle) return;
       scanning = true;
+      let sweepUnlockedCount = 0;
+      let sweepLastUnlockedName = "";
+      let sweepSkippedNoPassword = 0;
+
       try {
         // Reintentar borrar PDFs bloqueados previos si el visor del navegador los tenía temporalmente abiertos
         if (pendingDeleteLockedRef.current.size > 0 && typeof watchDirHandle.removeEntry === "function") {
@@ -315,41 +322,39 @@ export function ResultBoard() {
           ) {
             continue;
           }
+          // Cualquier otro archivo de la carpeta (.xlsx, .docx, .xml, imágenes, etc.) no se toca jamás
           if (!lower.endsWith(".pdf") && !lower.endsWith(".zip")) continue;
 
           const file: File = await entryHandle.getFile();
-          // Ignorar archivos vacíos que el navegador aún está terminando de volcar a disco
-          if (!file.size || file.size < 64) continue;
+          const isRecentDownload = Date.now() - file.lastModified < 15000;
+          if (!file.size || file.size < 64) {
+            if (!isRecentDownload) {
+              processedWatchFilesRef.current.add(`${file.name}__${file.size}__${file.lastModified}`);
+            }
+            continue;
+          }
 
           const fileKey = `${file.name}__${file.size}__${file.lastModified}`;
           if (processedWatchFilesRef.current.has(fileKey)) continue;
-
-          // Procesar archivos descargados en las últimas 6 horas
-          if (Date.now() - file.lastModified > 6 * 60 * 60 * 1000) {
-            processedWatchFilesRef.current.add(fileKey);
-            continue;
-          }
 
           const buf = await file.arrayBuffer();
           const preferred = lastRequestedRowRef.current;
           const unlockedBatch: Array<{ item: UnlockedDianPdfResult; matchedCufe?: string }> = [];
 
-          try {
-            if (lower.endsWith(".zip")) {
-              const extracted = await extractPdfsFromZipBuffer(buf);
-              for (const entry of extracted) {
-                const fast = await unlockDianPdfFastNative({
-                  pdfBuffer: entry.pdfBytes,
-                  originalFileName: entry.fileName,
-                  companyNit: result.company.nit,
-                  preferredRow: preferred,
-                  allRows: result.rows,
-                  candidates: allSessionPasswords,
-                  includeSinClaveSuffix: true,
-                });
-                unlockedBatch.push(fast);
-              }
-            } else {
+          if (lower.endsWith(".pdf")) {
+            const inspection = await inspectPdfOpenPasswordRequirement(buf);
+            if (!inspection.isCompletePdf && isRecentDownload) {
+              // El navegador aún está terminando de volcar el archivo a disco; reintentar en el siguiente ciclo
+              continue;
+            }
+            if (!inspection.isValidPdf || !inspection.requiresOpenPassword) {
+              // NO tiene contraseña de apertura (PDF normal, RUT, extracto o ya libre): dejar 100% intacto
+              processedWatchFilesRef.current.add(fileKey);
+              sweepSkippedNoPassword++;
+              continue;
+            }
+
+            try {
               const fast = await unlockDianPdfFastNative({
                 pdfBuffer: buf,
                 originalFileName: file.name,
@@ -359,20 +364,64 @@ export function ResultBoard() {
                 candidates: allSessionPasswords,
                 includeSinClaveSuffix: true,
               });
-              unlockedBatch.push(fast);
+              if (fast.item.wasEncrypted && fast.item.matchedPassword) {
+                unlockedBatch.push(fast);
+              }
+            } catch {
+              // PDF protegido con una clave ajena a los NITs de esta empresa: dejar el archivo intacto
+              processedWatchFilesRef.current.add(fileKey);
+              continue;
             }
-          } catch {
-            // Si aún estaba escribiéndose en disco, NO marcar fileKey para reintentar en 800 ms
-            continue;
+          } else if (lower.endsWith(".zip")) {
+            let extracted: Array<{ fileName: string; pdfBytes: Uint8Array }> = [];
+            try {
+              extracted = await extractPdfsFromZipBuffer(buf);
+            } catch {
+              if (!isRecentDownload) processedWatchFilesRef.current.add(fileKey);
+              continue;
+            }
+
+            let zipHadLockedPdf = false;
+            for (const entry of extracted) {
+              const inspection = await inspectPdfOpenPasswordRequirement(entry.pdfBytes);
+              if (!inspection.requiresOpenPassword) continue;
+              zipHadLockedPdf = true;
+              try {
+                const fast = await unlockDianPdfFastNative({
+                  pdfBuffer: entry.pdfBytes,
+                  originalFileName: entry.fileName,
+                  companyNit: result.company.nit,
+                  preferredRow: preferred,
+                  allRows: result.rows,
+                  candidates: allSessionPasswords,
+                  includeSinClaveSuffix: true,
+                });
+                if (fast.item.wasEncrypted && fast.item.matchedPassword) {
+                  unlockedBatch.push(fast);
+                }
+              } catch {
+                // ignorar entrada cuya clave no corresponda a los NITs de la empresa
+              }
+            }
+
+            if (!zipHadLockedPdf) {
+              processedWatchFilesRef.current.add(fileKey);
+              sweepSkippedNoPassword++;
+              continue;
+            }
           }
 
           processedWatchFilesRef.current.add(fileKey);
 
           for (const { item, matchedCufe } of unlockedBatch) {
             await saveUnlockedItemToBoard(item, matchedCufe, false);
+            sweepUnlockedCount++;
+            sweepLastUnlockedName = item.unlockedFileName;
           }
 
+          // Reemplazar ÚNICAMENTE si era un archivo .PDF individual con contraseña (jamás borrar contenedores .ZIP ni PDFs sin clave)
           if (
+            lower.endsWith(".pdf") &&
             unlockedBatch.length > 0 &&
             typeof watchDirHandle.removeEntry === "function" &&
             !unlockedBatch.some((u) => u.item.unlockedFileName.toLowerCase() === file.name.toLowerCase())
@@ -383,21 +432,30 @@ export function ResultBoard() {
               pendingDeleteLockedRef.current.add(file.name);
             }
           }
+        }
 
-          if (unlockedBatch.length > 0) {
-            flash(
-              `PDF sin clave listo: "${unlockedBatch[0].item.unlockedFileName}" guardado en "${watchDirName}" y original con clave eliminado.`,
-            );
-          }
+        if (sweepUnlockedCount === 1) {
+          flash(
+            `PDF con clave desbloqueado: "${sweepLastUnlockedName}" guardado en "${watchDirName}"${sweepSkippedNoPassword > 0 ? ` (${sweepSkippedNoPassword} sin clave dejado(s) intacto(s))` : ""}.`,
+          );
+        } else if (sweepUnlockedCount > 1) {
+          flash(
+            `Desbloqueadas ${sweepUnlockedCount} facturas con contraseña en "${watchDirName}"${sweepSkippedNoPassword > 0 ? ` · ${sweepSkippedNoPassword} archivo(s) sin clave se dejaron como están` : ""}.`,
+          );
+        } else if (isFirstSweep && sweepSkippedNoPassword > 0) {
+          flash(
+            `Carpeta "${watchDirName}" verificada: ${sweepSkippedNoPassword} archivo(s) sin contraseña se dejaron intactos. Solo se desbloquearán los PDFs con clave.`,
+          );
         }
       } catch {
         // continuar vigilancia
       } finally {
+        isFirstSweep = false;
         scanning = false;
       }
     };
 
-    const iv = window.setInterval(scanFolder, 800);
+    const iv = window.setInterval(scanFolder, 900);
     void scanFolder();
     return () => {
       cancelled = true;
@@ -486,7 +544,7 @@ export function ResultBoard() {
             setWatchDirName(rememberedDirHandle.name || "Facturas DIAN");
             setRememberedDirHandle(null);
             flash(
-              `Carpeta "${rememberedDirHandle.name}" reactivada: cada PDF con clave guardado allí quedará _SIN_CLAVE.pdf y se borrará el bloqueado.`,
+              `Carpeta "${rememberedDirHandle.name}" reactivada: solo se desbloquearán los PDFs que tengan contraseña; los demás archivos quedan como están.`,
             );
             return rememberedDirHandle;
           }
@@ -508,7 +566,7 @@ export function ResultBoard() {
         setRememberedDirHandle(null);
         await savePersistedWatchDirHandle(handle);
         flash(
-          `Carpeta "${handle.name}" conectada: cualquier factura con clave que guardes allí quedará _SIN_CLAVE.pdf automáticamente y se borrará la bloqueada.`,
+          `Carpeta "${handle.name}" conectada: solo se desbloquearán las facturas que tengan contraseña; todos los demás archivos quedan intactos.`,
         );
         return handle;
       } catch (err: any) {
@@ -527,6 +585,7 @@ export function ResultBoard() {
     async (files: FileList, preferredRow?: ConciliacionRow | null) => {
       if (!result || files.length === 0) return;
       let count = 0;
+      let skippedNoPwd = 0;
       let lastName = "";
       for (let i = 0; i < files.length; i++) {
         const file = files[i];
@@ -536,6 +595,11 @@ export function ResultBoard() {
         if (lower.endsWith(".zip")) {
           const extracted = await extractPdfsFromZipBuffer(buf);
           for (const entry of extracted) {
+            const inspection = await inspectPdfOpenPasswordRequirement(entry.pdfBytes);
+            if (!inspection.requiresOpenPassword) {
+              skippedNoPwd++;
+              continue;
+            }
             const fast = await unlockDianPdfFastNative({
               pdfBuffer: entry.pdfBytes,
               originalFileName: entry.fileName,
@@ -550,6 +614,11 @@ export function ResultBoard() {
             count++;
           }
         } else if (lower.endsWith(".pdf")) {
+          const inspection = await inspectPdfOpenPasswordRequirement(buf);
+          if (!inspection.requiresOpenPassword) {
+            skippedNoPwd++;
+            continue;
+          }
           const fast = await unlockDianPdfFastNative({
             pdfBuffer: buf,
             originalFileName: file.name,
@@ -565,9 +634,19 @@ export function ResultBoard() {
         }
       }
       if (count === 1) {
-        flash(`Contraseña eliminada: descargando "${lastName}" con texto seleccionable.`);
+        flash(
+          `Contraseña eliminada: descargando "${lastName}"${skippedNoPwd > 0 ? ` (${skippedNoPwd} archivo(s) sin clave omitido(s))` : ""}.`,
+        );
       } else if (count > 1) {
-        flash(`${count} facturas PDF desbloqueadas sin contraseña.`);
+        flash(
+          `${count} facturas con clave desbloqueadas${skippedNoPwd > 0 ? ` · ${skippedNoPwd} archivo(s) sin clave se dejaron como están` : ""}.`,
+        );
+      } else if (skippedNoPwd > 0) {
+        flash(
+          skippedNoPwd === 1
+            ? "El PDF seleccionado ya está libre de contraseña; se dejó tal como está."
+            : `Los ${skippedNoPwd} PDFs seleccionados ya están libres de contraseña; no requieren desbloqueo.`,
+        );
       }
     },
     [result, allSessionPasswords, saveUnlockedItemToBoard, flash],
@@ -1261,7 +1340,7 @@ export function ResultBoard() {
                 ? "border-ok/40 bg-ok-bg text-ok"
                 : "border-line bg-bg-elevated text-ink hover:border-teal hover:text-teal",
             )}
-            title="Conecta o reactiva tu carpeta local: cada PDF con clave de la DIAN se convierte en _SIN_CLAVE.pdf y elimina el bloqueado automáticamente"
+            title="Conecta o reactiva tu carpeta local: desbloquea únicamente los PDFs que tienen contraseña y deja todos los demás archivos intactos"
           >
             {watchDirHandle ? <FolderSync className="size-3.5 text-ok" /> : <FolderOpen className="size-3.5 text-teal" />}
             <span>

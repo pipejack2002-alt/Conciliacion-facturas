@@ -552,6 +552,9 @@ export function DianDirectConnectModal({
                             : "Carpeta Auto-Desbloqueo + Portal DIAN"}
                         </span>
                       </h4>
+                      <p className="text-[11px] text-ink-muted leading-snug">
+                        Solo desbloquea las facturas que tengan contraseña; todos los demás archivos de la carpeta quedan como están.
+                      </p>
                       <div className="flex flex-wrap gap-1.5">
                         {nitReceptor && (
                           <button

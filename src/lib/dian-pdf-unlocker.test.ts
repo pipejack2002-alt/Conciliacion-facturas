@@ -22,6 +22,8 @@ import {
   inferInvoiceDocFileName,
   groupTextItemsIntoLines,
   unlockDianPdfFastNative,
+  inspectPdfOpenPasswordRequirement,
+  doesPdfRequireOpenPassword,
   DIAN_SEARCH_DOCUMENT_URL,
 } from "./dian-pdf-unlocker.ts";
 import {
@@ -671,5 +673,106 @@ describe("DIAN CUFE & PDF Unlocker Utilities", () => {
       false,
       "Jamás debe marcar unlocked=true si el stream de página está corrupto o quedaría en blanco",
     );
+  });
+
+  it("distingue instantáneamente PDFs con contraseña real de apertura frente a PDFs libres o con solo permisos de propietario (RUT / extractos)", async () => {
+    // 1. PDF normal sin diccionario /Encrypt -> NO requiere contraseña (debe dejarse intacto en la carpeta)
+    const normalPdf = buildUnencryptedPdfFromJpegs([
+      {
+        jpegBytes: new Uint8Array([0xff, 0xd8, 0xff, 0xd9]),
+        pixelWidth: 100,
+        pixelHeight: 100,
+        ptWidth: 612,
+        ptHeight: 792,
+      },
+    ]);
+    const normalCheck = await inspectPdfOpenPasswordRequirement(normalPdf);
+    assert.strictEqual(normalCheck.isValidPdf, true);
+    assert.strictEqual(normalCheck.isCompletePdf, true);
+    assert.strictEqual(normalCheck.hasEncryptionDict, false);
+    assert.strictEqual(normalCheck.requiresOpenPassword, false);
+    assert.strictEqual(await doesPdfRequireOpenPassword(normalPdf), false);
+
+    // Helper para construir PDF R=3 con contraseña de usuario configurable ("" para RUT/permisos o "901260460" para factura bloqueada)
+    const buildR3PdfWithPasswords = (userPwdStr: string, ownerPwdStr: string): Uint8Array => {
+      const PADDING = new Uint8Array([
+        0x28, 0xbf, 0x4e, 0x5e, 0x4e, 0x75, 0x8a, 0x41,
+        0x64, 0x00, 0x4e, 0x56, 0xff, 0xfa, 0x01, 0x08,
+        0x2e, 0x2e, 0x00, 0xb6, 0xd0, 0x68, 0x3e, 0x80,
+        0x2f, 0x0c, 0xa9, 0xfe, 0x64, 0x53, 0x69, 0x7a,
+      ]);
+      const pad32 = (s: string) => {
+        const b = new TextEncoder().encode(s);
+        const out = new Uint8Array(32);
+        out.set(b.subarray(0, 32));
+        if (b.length < 32) out.set(PADDING.subarray(0, 32 - b.length), b.length);
+        return out;
+      };
+      const userPadded = pad32(userPwdStr);
+      const ownerPadded = pad32(ownerPwdStr);
+
+      let ownerKey = md5(ownerPadded);
+      for (let i = 0; i < 50; i++) ownerKey = md5(ownerKey);
+      let oValue: Uint8Array = new Uint8Array(userPadded);
+      for (let i = 0; i <= 19; i++) {
+        oValue = rc4(ownerKey.map((b) => b ^ i), oValue);
+      }
+
+      const id0 = new Uint8Array(16).fill(0x33);
+      const P = -1028;
+      const pBytes = new Uint8Array([P & 0xff, (P >>> 8) & 0xff, (P >>> 16) & 0xff, (P >>> 24) & 0xff]);
+      const keyIn = new Uint8Array(32 + 32 + 4 + 16);
+      keyIn.set(userPadded, 0);
+      keyIn.set(oValue, 32);
+      keyIn.set(pBytes, 64);
+      keyIn.set(id0, 68);
+      let fileKey = md5(keyIn);
+      for (let i = 0; i < 50; i++) fileKey = md5(fileKey);
+
+      const uIn = new Uint8Array(48);
+      uIn.set(PADDING, 0);
+      uIn.set(id0, 32);
+      let uVal = rc4(fileKey, md5(uIn));
+      for (let i = 1; i <= 19; i++) {
+        uVal = rc4(fileKey.map((b) => b ^ i), uVal);
+      }
+      const uFull = new Uint8Array(32);
+      uFull.set(uVal, 0);
+
+      const toHex = (u8: Uint8Array) => Buffer.from(u8).toString("hex").toUpperCase();
+      const idHex = toHex(id0);
+      const pdfStr =
+        "%PDF-1.4\n" +
+        "1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n" +
+        "2 0 obj\n<< /Type /Pages /Kids [] /Count 0 >>\nendobj\n" +
+        `3 0 obj\n<< /Filter /Standard /V 2 /R 3 /Length 128 /P ${P} /O <${toHex(oValue)}> /U <${toHex(uFull)}> >>\nendobj\n` +
+        "xref\n0 4\n0000000000 65535 f \n0000000009 00000 n \n0000000058 00000 n \n0000000111 00000 n \n" +
+        `trailer\n<< /Size 4 /Root 1 0 R /Encrypt 3 0 R /ID [<${idHex}> <${idHex}>] >>\nstartxref\n300\n%%EOF\n`;
+      return new TextEncoder().encode(pdfStr);
+    };
+
+    // 2. PDF con solo permisos de propietario (clave de apertura vacía "", como RUT DIAN o certificado bancario) -> NO debe tocarse
+    const ownerOnlyPdf = buildR3PdfWithPasswords("", "CLAVE_INTERNA_BANCO_999");
+    const ownerOnlyCheck = await inspectPdfOpenPasswordRequirement(ownerOnlyPdf);
+    assert.strictEqual(ownerOnlyCheck.hasEncryptionDict, true);
+    assert.strictEqual(
+      ownerOnlyCheck.requiresOpenPassword,
+      false,
+      "Un PDF que abre sin contraseña de usuario (ej. RUT) debe dejarse intacto",
+    );
+    assert.strictEqual(await doesPdfRequireOpenPassword(ownerOnlyPdf), false);
+
+    // 3. Factura DIAN protegida con clave de apertura NIT -> SÍ debe detectarse para desbloqueo
+    const lockedDianPdf = buildR3PdfWithPasswords("901260460", "901260460");
+    const lockedCheck = await inspectPdfOpenPasswordRequirement(lockedDianPdf);
+    assert.strictEqual(lockedCheck.hasEncryptionDict, true);
+    assert.strictEqual(lockedCheck.requiresOpenPassword, true);
+    assert.strictEqual(await doesPdfRequireOpenPassword(lockedDianPdf), true);
+
+    // 4. Archivo en descarga incompleta (sin %%EOF) o no-PDF -> NO debe tocarse
+    const incompletePdf = normalPdf.subarray(0, normalPdf.length - 12);
+    const incCheck = await inspectPdfOpenPasswordRequirement(incompletePdf);
+    assert.strictEqual(incCheck.isCompletePdf, false);
+    assert.strictEqual(incCheck.requiresOpenPassword, false);
   });
 });

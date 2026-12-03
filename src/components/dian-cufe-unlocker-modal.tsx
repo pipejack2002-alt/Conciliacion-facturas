@@ -34,6 +34,7 @@ import {
   getNitSinDv,
   buildCandidatePasswordsForDianPdf,
   unlockDianPdfBuffer,
+  inspectPdfOpenPasswordRequirement,
   extractPdfsFromZipBuffer,
   downloadUnlockedPdf,
   saveUnlockedPdfWithPicker,
@@ -73,8 +74,8 @@ export function DianCufeUnlockerModal({
   const deleteOriginalLockedRef = useRef(deleteOriginalLocked);
   const processedWatchFilesRef = useRef<Set<string>>(new Set());
   const processSingleWatchedFileRef = useRef<
-    (file: File, dirHandle: any) => Promise<void>
-  >(() => Promise.resolve());
+    (file: File, dirHandle: any, silentToast?: boolean) => Promise<"unlocked" | "skipped_no_password" | "ignored">
+  >(() => Promise.resolve("ignored"));
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
@@ -145,7 +146,11 @@ export function DianCufeUnlockerModal({
     ],
   );
 
-  const processSingleWatchedFile = async (file: File, dirHandle: any) => {
+  const processSingleWatchedFile = async (
+    file: File,
+    dirHandle: any,
+    silentToast = false,
+  ): Promise<"unlocked" | "skipped_no_password" | "ignored"> => {
     try {
       setIsProcessing(true);
       const buffer = await file.arrayBuffer();
@@ -154,7 +159,11 @@ export function DianCufeUnlockerModal({
 
       if (lower.endsWith(".zip")) {
         const extracted = await extractPdfsFromZipBuffer(buffer);
+        let zipHadLockedPdf = false;
         for (const entry of extracted) {
+          const inspection = await inspectPdfOpenPasswordRequirement(entry.pdfBytes);
+          if (!inspection.requiresOpenPassword) continue;
+          zipHadLockedPdf = true;
           const unlocked = await unlockDianPdfBuffer(
             entry.pdfBytes,
             entry.fileName,
@@ -165,15 +174,27 @@ export function DianCufeUnlockerModal({
               includeSinClaveSuffix: true,
             },
           );
-          itemsToSave.push(unlocked);
+          if (unlocked.wasEncrypted && unlocked.matchedPassword) {
+            itemsToSave.push(unlocked);
+          }
         }
-      } else {
+        if (!zipHadLockedPdf) {
+          return "skipped_no_password";
+        }
+      } else if (lower.endsWith(".pdf")) {
+        const inspection = await inspectPdfOpenPasswordRequirement(buffer);
+        if (!inspection.isValidPdf || !inspection.requiresOpenPassword) {
+          // El PDF NO tiene contraseña de apertura: dejarlo exactamente como está en la carpeta
+          return "skipped_no_password";
+        }
         const unlocked = await unlockDianPdfBuffer(buffer, file.name, candidatePasswords, {
           preferredDocNumero: activeRow?.numero,
           allRows: result.rows,
           includeSinClaveSuffix: true,
         });
-        itemsToSave.push(unlocked);
+        if (unlocked.wasEncrypted && unlocked.matchedPassword) {
+          itemsToSave.push(unlocked);
+        }
       }
 
       for (const item of itemsToSave) {
@@ -187,8 +208,12 @@ export function DianCufeUnlockerModal({
           await writable.close();
           setWatchedCount((c) => c + 1);
 
-          // Si deleteOriginalLocked está activo, eliminar el archivo original con clave de la carpeta
-          if (deleteOriginalLockedRef.current && typeof dirHandle.removeEntry === "function") {
+          // Si deleteOriginalLocked está activo, eliminar ÚNICAMENTE cuando era un .PDF individual con clave (jamás .ZIP ni archivos sin clave)
+          if (
+            lower.endsWith(".pdf") &&
+            deleteOriginalLockedRef.current &&
+            typeof dirHandle.removeEntry === "function"
+          ) {
             const origName = file.name;
             if (origName.toLowerCase() !== item.unlockedFileName.toLowerCase()) {
               try {
@@ -208,15 +233,21 @@ export function DianCufeUnlockerModal({
       if (itemsToSave.length > 0) {
         setUnlockedItems((prev) => [...itemsToSave, ...prev]);
         setPreviewItemIndex(0);
-        const deletedMsg = deleteOriginalLockedRef.current
-          ? ` (archivo original con clave "${file.name}" eliminado)`
-          : "";
-        flash(
-          `🔓 Guardado "${itemsToSave[0].unlockedFileName}" en "${watchDirName}" con texto seleccionable${deletedMsg}`,
-        );
+        if (!silentToast) {
+          const deletedMsg =
+            lower.endsWith(".pdf") && deleteOriginalLockedRef.current
+              ? ` (archivo original con clave "${file.name}" eliminado)`
+              : "";
+          flash(
+            `Guardado "${itemsToSave[0].unlockedFileName}" en "${watchDirName}" con texto seleccionable${deletedMsg}`,
+          );
+        }
+        return "unlocked";
       }
+      return "ignored";
     } catch {
-      // ignorar archivos que no sean facturas DIAN
+      // ignorar archivos cuya contraseña no corresponda a los NITs actuales (quedan intactos)
+      return "ignored";
     } finally {
       setIsProcessing(false);
     }
@@ -224,7 +255,7 @@ export function DianCufeUnlockerModal({
 
   processSingleWatchedFileRef.current = processSingleWatchedFile;
 
-  // Vigilante automático de la carpeta Descargas (File System Access API)
+  // Vigilante selectivo de la carpeta conectada (desbloquea solo PDFs con contraseña y deja el resto intacto)
   useEffect(() => {
     if (!watchDirHandle || !open) return;
     let cancelled = false;
@@ -236,17 +267,22 @@ export function DianCufeUnlockerModal({
           if (cancelled) break;
           if (entryHandle.kind !== "file") continue;
           const lower = String(entryName).toLowerCase();
-          if (lower.endsWith("_sin_clave.pdf") || processedWatchFilesRef.current.has(lower)) continue;
+          if (
+            lower.endsWith("_sin_clave.pdf") ||
+            lower.endsWith(".crdownload") ||
+            lower.endsWith(".part") ||
+            lower.endsWith(".tmp") ||
+            processedWatchFilesRef.current.has(lower)
+          ) {
+            continue;
+          }
           if (!lower.endsWith(".pdf") && !lower.endsWith(".zip")) continue;
 
           const file: File = await entryHandle.getFile();
+          if (!file.size || file.size < 64) continue;
           const fileKey = `${file.name}__${file.size}__${file.lastModified}`;
           if (processedWatchFilesRef.current.has(fileKey)) continue;
           processedWatchFilesRef.current.add(fileKey);
-
-          // En el barrido automático en segundo plano procesamos archivos de las últimas 2 horas
-          const ageMs = Date.now() - file.lastModified;
-          if (ageMs > 2 * 60 * 60 * 1000) continue;
 
           await processSingleWatchedFileRef.current(file, watchDirHandle);
         }
@@ -255,7 +291,7 @@ export function DianCufeUnlockerModal({
       }
     };
 
-    const interval = setInterval(scanDirectory, 2000);
+    const interval = setInterval(scanDirectory, 1500);
     void scanDirectory();
     return () => {
       cancelled = true;
@@ -263,29 +299,45 @@ export function DianCufeUnlockerModal({
     };
   }, [watchDirHandle, open]);
 
-  // Escaneo completo bajo demanda de todos los PDF/ZIP en la carpeta seleccionada
+  // Escaneo selectivo bajo demanda: desbloquea SOLO los PDFs con contraseña en la carpeta y deja intactos los demás
   const handleForceScanAllInFolder = async () => {
     if (!watchDirHandle) return;
     setIsProcessing(true);
-    let count = 0;
+    let unlockedCount = 0;
+    let skippedNoPwdCount = 0;
     try {
       for await (const [entryName, entryHandle] of (watchDirHandle as any).entries()) {
         if (entryHandle.kind !== "file") continue;
         const lower = String(entryName).toLowerCase();
-        if (lower.endsWith("_sin_clave.pdf") || processedWatchFilesRef.current.has(lower)) continue;
+        if (
+          lower.endsWith("_sin_clave.pdf") ||
+          lower.endsWith(".crdownload") ||
+          lower.endsWith(".part") ||
+          lower.endsWith(".tmp")
+        ) {
+          continue;
+        }
         if (!lower.endsWith(".pdf") && !lower.endsWith(".zip")) continue;
 
         const file: File = await entryHandle.getFile();
+        if (!file.size || file.size < 64) continue;
         const fileKey = `${file.name}__${file.size}__${file.lastModified}`;
         processedWatchFilesRef.current.add(fileKey);
-        await processSingleWatchedFileRef.current(file, watchDirHandle);
-        count++;
+        const outcome = await processSingleWatchedFileRef.current(file, watchDirHandle, true);
+        if (outcome === "unlocked") unlockedCount++;
+        else if (outcome === "skipped_no_password") skippedNoPwdCount++;
       }
-      flash(
-        count > 0
-          ? `✅ Se escanearon ${count} archivos en la carpeta "${watchDirName}"`
-          : `No se encontraron archivos .PDF o .ZIP pendientes en "${watchDirName}"`,
-      );
+      if (unlockedCount > 0) {
+        flash(
+          `Desbloqueadas ${unlockedCount} factura(s) con contraseña en "${watchDirName}"${skippedNoPwdCount > 0 ? ` · ${skippedNoPwdCount} archivo(s) sin clave se dejaron intactos` : ""}.`,
+        );
+      } else if (skippedNoPwdCount > 0) {
+        flash(
+          `Se revisaron ${skippedNoPwdCount} archivo(s) en "${watchDirName}": ninguno tenía contraseña y se dejaron tal como están.`,
+        );
+      } else {
+        flash(`No se encontraron facturas pendientes con contraseña en "${watchDirName}".`);
+      }
     } catch {
       setErrorMsg("No se pudo escanear la carpeta seleccionada.");
     } finally {
