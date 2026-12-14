@@ -102,19 +102,25 @@ export const BankTable = memo(function BankTable({
   const [currentPage, setCurrentPage] = useState<number>(1);
   const [expandedRowId, setExpandedRowId] = useState<string | null>(null);
 
-  // Anchos dinámicos e interactivos por columna en Conciliación Bancaria
+  // Anchos dinámicos e interactivos con autoadaptación fluida (ResizeObserver) en Conciliación Bancaria
   const bankScrollRef = useRef<HTMLDivElement>(null);
   const {
     widths: bankColWidths,
     totalColumnsWidth: totalBankTableWidth,
+    containerWidth: bankContainerWidth,
+    isAutoFit: isBankAutoFit,
     isCustomized: hasCustomBankWidths,
     setColumnWidth: setBankColWidth,
     nudgeColumnWidth: nudgeBankColWidth,
+    stepAllColumns: stepAllBankCols,
     toggleColumnAutoExpand: toggleBankColAutoExpand,
     resetAllWidths: resetAllBankWidths,
     applyPreset: applyBankPreset,
     fitToContainer: fitBankToContainer,
-  } = useColumnWidths(BANK_COLUMN_STORAGE_KEY, BANK_TABLE_COLUMNS);
+  } = useColumnWidths(BANK_COLUMN_STORAGE_KEY, BANK_TABLE_COLUMNS, {
+    containerRef: bankScrollRef,
+    reservedWidth: 0,
+  });
 
   // Filtrado de filas (pestañas + búsqueda debounced)
   const filteredRows = useMemo(() => {
@@ -321,17 +327,14 @@ export const BankTable = memo(function BankTable({
           <ColumnsLayoutButton
             specs={BANK_TABLE_COLUMNS}
             widths={bankColWidths}
+            isAutoFit={isBankAutoFit}
             isCustomized={hasCustomBankWidths}
             onStepColumn={nudgeBankColWidth}
+            onStepAllColumns={stepAllBankCols}
             onSetColumnWidth={setBankColWidth}
             onToggleAutoExpand={toggleBankColAutoExpand}
             onApplyPreset={applyBankPreset}
-            onFitToContainer={() => {
-              const containerW = bankScrollRef.current?.clientWidth;
-              if (containerW && containerW > 320) {
-                fitBankToContainer(containerW - 2);
-              }
-            }}
+            onFitToContainer={() => fitBankToContainer()}
             onResetAll={resetAllBankWidths}
           />
           <span className="text-[11px]">Por página:</span>
@@ -376,11 +379,13 @@ export const BankTable = memo(function BankTable({
       </div>
 
       {/* Tabla Detallada de Partidas de Conciliación Bancaria */}
-      <div className="rounded-2xl border border-line bg-bg-surface overflow-hidden shadow-xs">
-        <div ref={bankScrollRef} className="overflow-x-auto">
+      <div className="rounded-2xl executive-panel overflow-hidden">
+        <div ref={bankScrollRef} className="overflow-x-auto custom-scrollbar">
           <table
             className="text-left text-xs table-fixed border-collapse"
-            style={{ width: "100%", minWidth: `${totalBankTableWidth}px` }}
+            style={{
+              width: isBankAutoFit && bankContainerWidth === 0 ? "100%" : `${totalBankTableWidth}px`,
+            }}
           >
             <colgroup>
               <col style={{ width: `${bankColWidths.estado}px` }} />
@@ -391,7 +396,6 @@ export const BankTable = memo(function BankTable({
               <col style={{ width: `${bankColWidths.montoLibros}px` }} />
               <col style={{ width: `${bankColWidths.diagnostico}px` }} />
               <col style={{ width: `${bankColWidths.auditoria}px` }} />
-              <col />
             </colgroup>
             <thead className="border-b border-line bg-bg-subtle/80 uppercase tracking-wider text-ink-subtle font-semibold select-none">
               <tr>
@@ -580,13 +584,12 @@ export const BankTable = memo(function BankTable({
                     onToggleAutoExpand={() => toggleBankColAutoExpand("auditoria")}
                   />
                 </th>
-                <th className="p-0" aria-hidden="true" />
               </tr>
             </thead>
             <tbody className="divide-y divide-line/60">
               {filteredRows.length === 0 ? (
                 <tr>
-                  <td colSpan={9} className="px-4 py-12 text-center text-xs text-ink-muted">
+                  <td colSpan={8} className="px-4 py-12 text-center text-xs text-ink-muted">
                     {extractoItemsCount === 0 && effectiveMovLinesCount === 0 ? (
                       <div className="flex flex-col items-center justify-center gap-3">
                         <Landmark className="size-8 text-teal opacity-60" />
@@ -759,13 +762,12 @@ export const BankTable = memo(function BankTable({
                             </button>
                           )}
                         </td>
-                        <td className="p-0" aria-hidden="true" />
                       </tr>
 
                       {/* Fila Expandida de Auditoría y Rastreo */}
                       {isExpanded && (
                         <tr className="bg-bg-subtle/50 border-b border-line animate-in fade-in duration-150">
-                          <td colSpan={9} className="p-3.5">
+                          <td colSpan={8} className="p-3.5">
                             {r.itemsLibrosLote && r.itemsLibrosLote.length > 0 ? (
                               <div className="rounded-xl border border-purple-300 bg-purple-50/50 dark:bg-purple-950/30 dark:border-purple-800 p-4 space-y-3 shadow-2xs">
                                 <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-2 border-b border-purple-200 dark:border-purple-800 pb-2">
@@ -1125,7 +1127,6 @@ export const BankTable = memo(function BankTable({
                   <td className="py-3 px-4 text-center text-[11px] text-ink-muted font-medium overflow-hidden truncate">
                     Suma del filtro
                   </td>
-                  <td className="p-0" aria-hidden="true" />
                 </tr>
               </tfoot>
             )}

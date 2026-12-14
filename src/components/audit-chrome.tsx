@@ -142,25 +142,27 @@ export function ReplaceBar() {
   }
 
   return (
-    <div className="no-print mt-3 flex flex-wrap items-center gap-2 text-sm">
-      <RefreshCw className="size-3.5 text-ink-subtle" />
-      <span className="text-ink-muted">Re-auditar con Excel nuevo:</span>
+    <div className="no-print flex flex-wrap items-center gap-2 text-xs">
+      <span className="inline-flex items-center gap-1.5 text-ink-subtle font-semibold">
+        <RefreshCw className="size-3.5 text-teal" />
+        <span>Re-auditar:</span>
+      </span>
       <button
         type="button"
         disabled={busy !== null}
         onClick={() => dianRef.current?.click()}
-        className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-line bg-bg-elevated px-3 font-medium hover:border-line-strong disabled:opacity-40"
+        className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-line bg-bg-surface px-2.5 font-semibold text-ink hover:border-teal hover:text-teal transition disabled:opacity-40 cursor-pointer shadow-2xs"
       >
-        <FileSpreadsheet className="size-3.5" />
+        <FileSpreadsheet className="size-3.5 text-teal" />
         {busy === "dian" ? "Leyendo…" : "Actualizar DIAN"}
       </button>
       <button
         type="button"
         disabled={busy !== null}
         onClick={() => movRef.current?.click()}
-        className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-line bg-bg-elevated px-3 font-medium hover:border-line-strong disabled:opacity-40"
+        className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-line bg-bg-surface px-2.5 font-semibold text-ink hover:border-teal hover:text-teal transition disabled:opacity-40 cursor-pointer shadow-2xs"
       >
-        <FileSpreadsheet className="size-3.5" />
+        <FileSpreadsheet className="size-3.5 text-teal" />
         {busy === "mov" ? "Leyendo…" : "Actualizar movimiento"}
       </button>
       <input

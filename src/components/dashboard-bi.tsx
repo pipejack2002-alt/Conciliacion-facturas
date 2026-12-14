@@ -560,87 +560,92 @@ export function DashboardBi({
   }
 
   return (
-    <div className="mx-auto w-full max-w-[1600px] space-y-6 px-4 py-2 sm:px-6 lg:px-8 animate-in fade-in duration-200">
+    <div className="mx-auto w-full max-w-[1680px] space-y-6 px-3 py-1 sm:px-6 lg:px-8 pb-16 animate-in fade-in duration-200">
       {/* Banner Superior Ejecutivo Multi-Fuente */}
-      <div className="flex flex-col lg:flex-row items-start lg:items-center justify-between gap-4 rounded-2xl border border-line bg-linear-to-r from-bg-surface via-bg-surface to-teal-soft/20 p-5 shadow-xs">
-        <div>
-          <div className="flex items-center gap-2.5 flex-wrap">
-            <span className="rounded-xl bg-teal p-2 text-white shadow-xs">
-              <BarChart3 className="size-5" />
-            </span>
-            <h1 className="font-display text-xl sm:text-2xl font-black text-ink tracking-tight">
-              Dashboard de Inteligencia Financiera & Contable
-            </h1>
-            <span className="rounded-full bg-teal-soft border border-teal/30 px-2.5 py-0.5 text-xs font-black text-teal uppercase tracking-wider">
-              BI 360°
-            </span>
+      <div className="relative overflow-hidden rounded-3xl border border-teal-800/30 dark:border-teal-500/20 bg-linear-to-br from-slate-950 via-[#0c2329] to-teal-950 p-5 sm:p-6 text-white shadow-xl">
+        <div className="pointer-events-none absolute inset-0 dot-grid-subtle opacity-20" />
+        <div className="pointer-events-none absolute -top-20 -right-20 size-72 rounded-full bg-teal-500/15 blur-3xl" />
+
+        <div className="relative flex flex-col lg:flex-row items-start lg:items-center justify-between gap-4">
+          <div>
+            <div className="flex items-center gap-2.5 flex-wrap">
+              <span className="rounded-xl bg-teal-400/15 border border-teal-400/30 p-2 text-teal-300 shadow-xs">
+                <BarChart3 className="size-5" />
+              </span>
+              <h1 className="font-display text-xl sm:text-2xl font-extrabold text-white tracking-tight">
+                Dashboard de Inteligencia Financiera & Contable
+              </h1>
+              <span className="rounded-full bg-emerald-400/15 border border-emerald-400/30 px-2.5 py-0.5 text-[11px] font-black text-emerald-300 uppercase tracking-wider">
+                BI 360°
+              </span>
+            </div>
+            <p className="mt-1.5 text-xs sm:text-sm text-slate-300 leading-relaxed max-w-3xl">
+              Visión ejecutiva consolidada: Facturación electrónica DIAN, auxiliar contable ERP y flujo real de tesorería bancaria.
+            </p>
+
+            {/* Badges de Fuentes Activas */}
+            <div className="mt-3.5 flex items-center gap-2 flex-wrap text-xs">
+              <span
+                className={cn(
+                  "inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1 font-semibold border backdrop-blur-xs",
+                  hasDian
+                    ? "bg-teal-400/15 border-teal-400/30 text-teal-200"
+                    : "bg-white/6 border-white/10 text-slate-400"
+                )}
+              >
+                <FileCheck className="size-3.5" />
+                <span>
+                  DIAN: {hasDian ? `${dianKpis.totalDocs} facturas (${formatMoney(dianKpis.totalCompras)})` : "Sin cargar"}
+                </span>
+              </span>
+
+              <span
+                className={cn(
+                  "inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1 font-semibold border backdrop-blur-xs",
+                  hasMov
+                    ? "bg-sky-400/15 border-sky-400/30 text-sky-200"
+                    : "bg-white/6 border-white/10 text-slate-400"
+                )}
+              >
+                <BookOpen className="size-3.5" />
+                <span>
+                  Libros ERP: {hasMov ? `${contabilidadKpis.totalMovs} movs (${formatMoney(contabilidadKpis.totalDebitos)})` : "Sin cargar"}
+                </span>
+              </span>
+
+              <span
+                className={cn(
+                  "inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1 font-semibold border backdrop-blur-xs",
+                  hasBank
+                    ? "bg-amber-400/15 border-amber-400/30 text-amber-200"
+                    : "bg-white/6 border-white/10 text-slate-400"
+                )}
+              >
+                <Landmark className="size-3.5" />
+                <span>
+                  Bancos: {hasBank ? `${bancoKpis.bancoNombre} (${bancoKpis.totalPartidas} partidas)` : "Sin extracto"}
+                </span>
+              </span>
+            </div>
           </div>
-          <p className="mt-1 text-xs sm:text-sm text-ink-muted leading-relaxed">
-            Visión ejecutiva consolidada: Facturación electrónica DIAN, auxiliar contable de libros y flujo real de tesorería bancaria.
-          </p>
 
-          {/* Badges de Fuentes Activas */}
-          <div className="mt-3 flex items-center gap-2 flex-wrap text-xs">
-            <span
-              className={cn(
-                "inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1 font-semibold border",
-                hasDian
-                  ? "bg-teal-soft/40 border-teal/30 text-teal dark:text-teal-300"
-                  : "bg-bg-subtle border-line text-ink-subtle"
-              )}
+          {/* Acciones Derecha */}
+          <div className="flex items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={reset}
+              className="inline-flex h-9 items-center gap-1.5 rounded-xl border border-rose-400/35 bg-rose-500/15 px-3.5 text-xs font-bold text-rose-200 hover:bg-rose-600 hover:text-white transition cursor-pointer backdrop-blur-xs"
+              title="Vaciar datos y reiniciar sesión"
             >
-              <FileCheck className="size-3.5" />
-              <span>
-                DIAN: {hasDian ? `${dianKpis.totalDocs} facturas (${formatMoney(dianKpis.totalCompras)})` : "Sin cargar"}
-              </span>
-            </span>
-
-            <span
-              className={cn(
-                "inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1 font-semibold border",
-                hasMov
-                  ? "bg-blue-500/10 border-blue-500/30 text-blue-700 dark:text-blue-300"
-                  : "bg-bg-subtle border-line text-ink-subtle"
-              )}
-            >
-              <BookOpen className="size-3.5" />
-              <span>
-                Libros ERP: {hasMov ? `${contabilidadKpis.totalMovs} movs (${formatMoney(contabilidadKpis.totalDebitos)})` : "Sin cargar"}
-              </span>
-            </span>
-
-            <span
-              className={cn(
-                "inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1 font-semibold border",
-                hasBank
-                  ? "bg-amber-500/10 border-amber-500/30 text-amber-700 dark:text-amber-300"
-                  : "bg-bg-subtle border-line text-ink-subtle"
-              )}
-            >
-              <Landmark className="size-3.5" />
-              <span>
-                Bancos: {hasBank ? `${bancoKpis.bancoNombre} (${bancoKpis.totalPartidas} partidas)` : "Sin extracto"}
-              </span>
-            </span>
+              <Trash2 className="size-3.5" />
+              <span>Vaciar Sesión</span>
+            </button>
           </div>
-        </div>
-
-        {/* Acciones Derecha */}
-        <div className="flex items-center gap-2 shrink-0">
-          <button
-            type="button"
-            onClick={reset}
-            className="inline-flex h-9 items-center gap-1.5 rounded-xl border border-danger/30 bg-danger-bg px-3.5 text-xs font-semibold text-danger hover:bg-danger hover:text-white transition shadow-2xs cursor-pointer"
-            title="Vaciar datos y reiniciar sesión"
-          >
-            <Trash2 className="size-3.5" />
-            <span>Vaciar Sesión</span>
-          </button>
         </div>
       </div>
 
       {/* Selector de Pestañas de Inteligencia Financiera */}
-      <div className="flex items-center gap-1.5 border-b border-line pb-3 overflow-x-auto">
+      <div className="inline-flex flex-wrap items-center gap-1 rounded-2xl border border-line bg-bg-surface p-1.5 shadow-2xs max-w-full overflow-x-auto">
         {[
           { id: "resumen_360", label: "Resumen Ejecutivo 360°", icon: Scale },
           { id: "bancos", label: "Tesorería & Flujo Bancario", icon: Landmark, count: hasBank ? bancoKpis.totalPartidas : undefined },
@@ -655,19 +660,19 @@ export function DashboardBi({
               type="button"
               onClick={() => setActiveTab(tab.id as any)}
               className={cn(
-                "flex items-center gap-2 rounded-xl px-4 py-2 text-xs font-bold transition cursor-pointer select-none whitespace-nowrap",
+                "flex items-center gap-2 rounded-xl px-3.5 py-2 text-xs font-bold transition-all cursor-pointer select-none whitespace-nowrap",
                 isActive
-                  ? "bg-teal text-white shadow-xs font-black"
-                  : "bg-bg-surface text-ink-muted hover:bg-bg-subtle hover:text-ink border border-line"
+                  ? "bg-teal text-white shadow-sm font-extrabold"
+                  : "text-ink-muted hover:bg-bg-subtle hover:text-ink"
               )}
             >
-              <Icon className="size-4" />
+              <Icon className="size-3.5" />
               <span>{tab.label}</span>
               {tab.count !== undefined && (
                 <span
                   className={cn(
-                    "rounded-full px-1.5 py-0.2 text-[10px] font-extrabold",
-                    isActive ? "bg-white/20 text-white" : "bg-bg-subtle text-ink-muted"
+                    "rounded-full px-1.5 py-0.2 text-[10px] font-mono font-extrabold tabular-nums",
+                    isActive ? "bg-white/20 text-white" : "bg-bg-subtle text-ink-muted border border-line/60"
                   )}
                 >
                   {tab.count}
@@ -723,40 +728,46 @@ export function DashboardBi({
           {/* 4 Hero Cards Principales */}
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
             {/* Card 1: Saldo Disponible en Bancos */}
-            <div className="rounded-xl border border-line bg-bg-surface p-4 shadow-xs flex flex-col justify-between">
+            <div className="relative overflow-hidden rounded-2xl card-interactive p-5 flex flex-col justify-between">
+              <span className="absolute inset-x-0 top-0 h-[3px] bg-teal" />
               <div>
                 <div className="flex items-center justify-between text-ink-subtle">
-                  <span className="text-xs font-bold uppercase tracking-wider text-ink-muted">Tesorería & Bancos</span>
-                  <Landmark className="size-4 text-teal" />
+                  <span className="text-[11px] font-extrabold uppercase tracking-wider text-ink-muted">Tesorería & Bancos</span>
+                  <span className="flex size-8 items-center justify-center rounded-xl bg-teal-soft/80 text-teal border border-teal/25">
+                    <Landmark className="size-4" />
+                  </span>
                 </div>
-                <div className="mt-2 font-display text-2xl font-black text-ink tracking-tight">
+                <div className="mt-2.5 font-display text-2xl sm:text-[26px] font-black text-ink tracking-tight tabular-nums">
                   {hasBank ? formatMoney(bancoKpis.saldoFinal) : "—"}
                 </div>
                 <p className="mt-1 text-xs text-ink-muted">
                   {hasBank ? `Saldo disponible (${bancoKpis.bancoNombre})` : "Sin extracto bancario"}
                 </p>
               </div>
-              <div className="mt-3 pt-2 border-t border-line/40 flex items-center justify-between text-[11px] text-ink-muted">
-                <span>Entradas: +{formatMoney(bancoKpis.totalAbonos)}</span>
-                <span className="text-rose-600 dark:text-rose-400 font-semibold">Salidas: -{formatMoney(bancoKpis.totalRetiros)}</span>
+              <div className="mt-3.5 pt-2.5 border-t border-line/60 flex items-center justify-between text-[11px] text-ink-muted font-mono tabular-nums">
+                <span>+{formatMoney(bancoKpis.totalAbonos)}</span>
+                <span className="text-rose-600 dark:text-rose-400 font-bold">-{formatMoney(bancoKpis.totalRetiros)}</span>
               </div>
             </div>
 
             {/* Card 2: Movimientos en Libros & Partida Doble */}
-            <div className="rounded-xl border border-line bg-bg-surface p-4 shadow-xs flex flex-col justify-between">
+            <div className="relative overflow-hidden rounded-2xl card-interactive p-5 flex flex-col justify-between">
+              <span className="absolute inset-x-0 top-0 h-[3px] bg-blue-600" />
               <div>
                 <div className="flex items-center justify-between text-ink-subtle">
-                  <span className="text-xs font-bold uppercase tracking-wider text-ink-muted">Partida Doble ERP</span>
-                  <Scale className="size-4 text-blue-600" />
+                  <span className="text-[11px] font-extrabold uppercase tracking-wider text-ink-muted">Partida Doble ERP</span>
+                  <span className="flex size-8 items-center justify-center rounded-xl bg-info-bg text-info border border-info/25">
+                    <Scale className="size-4" />
+                  </span>
                 </div>
-                <div className="mt-2 font-display text-2xl font-black text-ink tracking-tight">
+                <div className="mt-2.5 font-display text-2xl sm:text-[26px] font-black text-ink tracking-tight tabular-nums">
                   {hasMov ? formatMoney(contabilidadKpis.totalDebitos) : "—"}
                 </div>
                 <div className="mt-1 flex items-center gap-1.5 text-xs">
                   {hasMov ? (
                     contabilidadKpis.cuadrado ? (
                       <span className="text-emerald-700 dark:text-emerald-400 font-bold flex items-center gap-1">
-                        <CheckCircle2 className="size-3.5" /> Partida doble cuadrada ($0,00)
+                        <CheckCircle2 className="size-3.5" /> Cuadrada ($0,00)
                       </span>
                     ) : (
                       <span className="text-amber-700 dark:text-amber-400 font-bold flex items-center gap-1">
@@ -768,49 +779,55 @@ export function DashboardBi({
                   )}
                 </div>
               </div>
-              <div className="mt-3 pt-2 border-t border-line/40 flex items-center justify-between text-[11px] text-ink-muted">
-                <span>{contabilidadKpis.totalMovs} asientos en libros</span>
-                <span className="font-semibold text-ink">{contabilidadKpis.totalCuentas} cuentas activas</span>
+              <div className="mt-3.5 pt-2.5 border-t border-line/60 flex items-center justify-between text-[11px] text-ink-muted">
+                <span>{contabilidadKpis.totalMovs} asientos</span>
+                <span className="font-bold text-ink">{contabilidadKpis.totalCuentas} cuentas activas</span>
               </div>
             </div>
 
             {/* Card 3: Compras Facturadas DIAN */}
-            <div className="rounded-xl border border-line bg-bg-surface p-4 shadow-xs flex flex-col justify-between">
+            <div className="relative overflow-hidden rounded-2xl card-interactive p-5 flex flex-col justify-between">
+              <span className="absolute inset-x-0 top-0 h-[3px] bg-indigo-500" />
               <div>
                 <div className="flex items-center justify-between text-ink-subtle">
-                  <span className="text-xs font-bold uppercase tracking-wider text-ink-muted">Facturación DIAN</span>
-                  <Receipt className="size-4 text-purple-600" />
+                  <span className="text-[11px] font-extrabold uppercase tracking-wider text-ink-muted">Facturación DIAN</span>
+                  <span className="flex size-8 items-center justify-center rounded-xl bg-indigo-50 dark:bg-indigo-950/60 text-indigo-600 dark:text-indigo-300 border border-indigo-200/80 dark:border-indigo-700/50">
+                    <Receipt className="size-4" />
+                  </span>
                 </div>
-                <div className="mt-2 font-display text-2xl font-black text-ink tracking-tight">
+                <div className="mt-2.5 font-display text-2xl sm:text-[26px] font-black text-ink tracking-tight tabular-nums">
                   {hasDian ? formatMoney(dianKpis.totalCompras) : "—"}
                 </div>
                 <p className="mt-1 text-xs text-ink-muted">
                   {hasDian ? `${dianKpis.totalDocs} facturas electrónicas recibidas` : "Sin facturas DIAN"}
                 </p>
               </div>
-              <div className="mt-3 pt-2 border-t border-line/40 flex items-center justify-between text-[11px] text-ink-muted">
+              <div className="mt-3.5 pt-2.5 border-t border-line/60 flex items-center justify-between text-[11px] text-ink-muted">
                 <span>{dianKpis.totalProveedores} proveedores</span>
-                <span className="font-semibold text-teal">{dianKpis.tasaCobertura}% causadas en libros</span>
+                <span className="font-bold text-teal">{dianKpis.tasaCobertura}% causadas</span>
               </div>
             </div>
 
             {/* Card 4: IVA Descontable Total */}
-            <div className="rounded-xl border border-line bg-bg-surface p-4 shadow-xs flex flex-col justify-between">
+            <div className="relative overflow-hidden rounded-2xl card-interactive p-5 flex flex-col justify-between">
+              <span className="absolute inset-x-0 top-0 h-[3px] bg-emerald-500" />
               <div>
                 <div className="flex items-center justify-between text-ink-subtle">
-                  <span className="text-xs font-bold uppercase tracking-wider text-ink-muted">IVA Descontable</span>
-                  <Award className="size-4 text-teal" />
+                  <span className="text-[11px] font-extrabold uppercase tracking-wider text-ink-muted">IVA Descontable</span>
+                  <span className="flex size-8 items-center justify-center rounded-xl bg-ok-bg text-ok border border-ok/25">
+                    <Award className="size-4" />
+                  </span>
                 </div>
-                <div className="mt-2 font-display text-2xl font-black text-teal tracking-tight">
+                <div className="mt-2.5 font-display text-2xl sm:text-[26px] font-black text-teal tracking-tight tabular-nums">
                   {hasDian ? formatMoney(dianKpis.totalIva) : "—"}
                 </div>
                 <p className="mt-1 text-xs text-ink-muted">
                   {hasDian ? "Crédito fiscal potencial (Formulario 300)" : "Sin IVA calculado"}
                 </p>
               </div>
-              <div className="mt-3 pt-2 border-t border-line/40 flex items-center justify-between text-[11px] text-ink-muted">
-                <span>GMF Banco: {hasBank && bankExecutive ? formatMoney(bankExecutive.gmf.total) : "$0"}</span>
-                <span className="font-semibold text-rose-600 dark:text-rose-400">
+              <div className="mt-3.5 pt-2.5 border-t border-line/60 flex items-center justify-between text-[11px] text-ink-muted font-mono tabular-nums">
+                <span>GMF: {hasBank && bankExecutive ? formatMoney(bankExecutive.gmf.total) : "$0"}</span>
+                <span className="font-bold text-rose-600 dark:text-rose-400">
                   Rete: {hasBank && bankExecutive ? formatMoney(bankExecutive.retenciones.total) : "$0"}
                 </span>
               </div>

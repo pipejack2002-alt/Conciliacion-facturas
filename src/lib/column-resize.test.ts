@@ -9,6 +9,7 @@ import {
   hasCustomColumnWidths,
   sanitizeStoredColumnWidths,
   scaleAllColumnsPreset,
+  scaleWidthsByFactor,
   stepColumnWidth,
   toggleAutoExpandColumnWidth,
 } from "./column-resize.ts";
@@ -62,14 +63,39 @@ describe("column-resize helpers", () => {
     assert.equal(hasCustomColumnWidths(normal, DOC_TABLE_COLUMNS), false);
   });
 
-  it("fitColumnsToContainerWidth distribuye el ancho proporcionalmente dentro de límites", () => {
-    const defaults = getDefaultColumnWidths(BANK_TABLE_COLUMNS);
-    const fitted = fitColumnsToContainerWidth(defaults, BANK_TABLE_COLUMNS, 1600);
-    assert.ok(fitted.descripcion > defaults.descripcion);
-    for (const [k, w] of Object.entries(fitted)) {
+  it("fitColumnsToContainerWidth llena el 100% exacto del contenedor sin huecos vacíos y respeta mínimos en móvil", () => {
+    const bankDefaults = getDefaultColumnWidths(BANK_TABLE_COLUMNS);
+    const fittedBank = fitColumnsToContainerWidth(bankDefaults, BANK_TABLE_COLUMNS, 1600);
+    assert.ok(fittedBank.descripcion > bankDefaults.descripcion);
+    const bankSum = Object.values(fittedBank).reduce((a, b) => a + b, 0);
+    assert.equal(bankSum, 1600, "La tabla bancaria debe llenar exactamente el ancho disponible (1600px)");
+    for (const [k, w] of Object.entries(fittedBank)) {
       const spec = BANK_TABLE_COLUMNS[k as keyof typeof BANK_TABLE_COLUMNS];
       assert.ok(w >= spec.minWidth && w <= spec.maxWidth);
     }
+
+    // Tabla DIAN en pantallas típicas (1280px, 1440px, 1640px)
+    const docDefaults = getDefaultColumnWidths(DOC_TABLE_COLUMNS);
+    for (const width of [1220, 1400, 1600]) {
+      const fittedDoc = fitColumnsToContainerWidth(docDefaults, DOC_TABLE_COLUMNS, width);
+      const sum = Object.values(fittedDoc).reduce((a, b) => a + b, 0);
+      assert.equal(sum, width, `DocTable debe llenar exactamente ${width}px sin dejar hueco vacío a la derecha`);
+    }
+
+    // Pantalla móvil estrecha: conserva los mínimos legibles sin aplastar textos
+    const mobileDoc = fitColumnsToContainerWidth(docDefaults, DOC_TABLE_COLUMNS, 390);
+    for (const [k, w] of Object.entries(mobileDoc)) {
+      const spec = DOC_TABLE_COLUMNS[k as keyof typeof DOC_TABLE_COLUMNS];
+      assert.equal(w, spec.minWidth);
+    }
+  });
+
+  it("scaleWidthsByFactor permite ampliar y achicar toda la tabla suavemente dentro de límites", () => {
+    const defaults = getDefaultColumnWidths(DOC_TABLE_COLUMNS);
+    const zoomedOut = scaleWidthsByFactor(defaults, DOC_TABLE_COLUMNS, 0.9);
+    const zoomedIn = scaleWidthsByFactor(defaults, DOC_TABLE_COLUMNS, 1.12);
+    assert.ok(zoomedOut.proveedor < defaults.proveedor);
+    assert.ok(zoomedIn.proveedor > defaults.proveedor);
   });
 
   it("sanitizeStoredColumnWidths sanea valores corruptos o fuera de rango", () => {

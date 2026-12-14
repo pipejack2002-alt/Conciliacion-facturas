@@ -211,8 +211,10 @@ export function ColumnWidthInlineControls({
 export function ColumnsLayoutButton<K extends string>({
   specs,
   widths,
+  isAutoFit,
   isCustomized,
   onStepColumn,
+  onStepAllColumns,
   onSetColumnWidth,
   onToggleAutoExpand,
   onApplyPreset,
@@ -221,8 +223,10 @@ export function ColumnsLayoutButton<K extends string>({
 }: {
   specs: Record<K, ColumnResizeSpec>;
   widths: Record<K, number>;
+  isAutoFit?: boolean;
   isCustomized: boolean;
   onStepColumn: (key: K, dir: "increase" | "decrease") => void;
+  onStepAllColumns?: (dir: "increase" | "decrease") => void;
   onSetColumnWidth: (key: K, next: number) => void;
   onToggleAutoExpand: (key: K) => void;
   onApplyPreset: (preset: "compact" | "normal" | "wide") => void;
@@ -274,18 +278,62 @@ export function ColumnsLayoutButton<K extends string>({
   const keys = Object.keys(specs) as K[];
 
   return (
-    <div className="inline-flex items-center gap-1">
+    <div className="inline-flex items-center gap-1.5 flex-wrap">
+      {onStepAllColumns && (
+        <div
+          className="inline-flex items-center rounded-lg border border-line bg-bg-surface p-0.5 shadow-2xs"
+          title="Achicar o ampliar proporcionalmente todas las columnas de la tabla"
+        >
+          <button
+            type="button"
+            onClick={() => onStepAllColumns("decrease")}
+            className="inline-flex size-6 items-center justify-center rounded-md text-ink-muted hover:bg-bg-subtle hover:text-teal transition cursor-pointer"
+            title="Achicar columnas (−10%)"
+            aria-label="Achicar todas las columnas"
+          >
+            <Minus className="size-3" />
+          </button>
+          <span className="px-1 text-[10px] font-bold text-ink-subtle select-none">Ancho</span>
+          <button
+            type="button"
+            onClick={() => onStepAllColumns("increase")}
+            className="inline-flex size-6 items-center justify-center rounded-md text-ink-muted hover:bg-bg-subtle hover:text-teal transition cursor-pointer"
+            title="Ampliar columnas (+10%)"
+            aria-label="Ampliar todas las columnas"
+          >
+            <Plus className="size-3" />
+          </button>
+        </div>
+      )}
+
+      {onFitToContainer && (
+        <button
+          type="button"
+          onClick={onFitToContainer}
+          className={cn(
+            "inline-flex h-7 items-center gap-1 rounded-lg border px-2 text-[11px] font-bold transition cursor-pointer shadow-2xs",
+            isAutoFit
+              ? "border-teal/40 bg-teal-soft/50 text-teal-deep dark:text-teal"
+              : "border-line bg-bg-surface text-ink-muted hover:border-teal/50 hover:text-teal",
+          )}
+          title="Autoajustar todas las columnas al 100% del ancho de tu pantalla"
+        >
+          <Maximize2 className="size-3 shrink-0" />
+          <span>{isAutoFit ? "Autoajustada" : "Autoajustar"}</span>
+        </button>
+      )}
+
       <button
         ref={btnRef}
         type="button"
         onClick={() => setOpen((v) => !v)}
         className={cn(
-          "inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-semibold transition cursor-pointer shadow-2xs",
+          "inline-flex h-7 items-center gap-1.5 rounded-lg border px-2.5 text-[11px] font-bold transition cursor-pointer shadow-2xs",
           isCustomized || open
             ? "border-teal/60 bg-teal-soft/60 text-teal"
             : "border-line bg-bg-surface text-ink-muted hover:text-ink hover:border-teal/50",
         )}
-        title="Ampliar, disminuir o restablecer el ancho de las columnas (también puedes arrastrar los bordes ↔ del encabezado)"
+        title="Ampliar, disminuir o restablecer el ancho de cada columna (también puedes arrastrar los bordes ↔ del encabezado)"
       >
         <Columns3 className="size-3.5 text-teal" />
         <span>Columnas</span>
@@ -295,8 +343,8 @@ export function ColumnsLayoutButton<K extends string>({
         <button
           type="button"
           onClick={onResetAll}
-          className="inline-flex items-center gap-1 rounded-lg border border-line bg-bg-surface px-2 py-1.5 text-[11px] font-semibold text-ink-muted hover:text-teal hover:border-teal/50 transition cursor-pointer"
-          title="Restablecer todas las columnas a su tamaño original"
+          className="inline-flex h-7 items-center gap-1 rounded-lg border border-line bg-bg-surface px-2 text-[11px] font-semibold text-ink-muted hover:text-teal hover:border-teal/50 transition cursor-pointer"
+          title="Restablecer todas las columnas al autoajuste inteligente"
         >
           <RotateCcw className="size-3" />
           <span className="hidden sm:inline">Restablecer</span>

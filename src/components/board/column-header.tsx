@@ -106,9 +106,9 @@ export function ColumnHeader({
     <th
       style={width != null ? { width: `${width}px` } : undefined}
       className={cn(
-        "relative px-2.5 py-2.5 font-semibold transition-colors select-none text-[11px] sm:text-xs uppercase tracking-wider overflow-hidden",
+        "relative px-2.5 py-3 font-bold transition-colors select-none text-[11px] uppercase tracking-wider overflow-hidden",
         align === "right" ? "text-right pr-3.5" : "text-left pr-3",
-        isSorted ? "bg-teal-soft/40 text-teal font-bold" : "text-ink-subtle",
+        isSorted ? "bg-teal-soft/45 text-teal" : "text-ink-muted",
         className,
       )}
     >
@@ -132,7 +132,7 @@ export function ColumnHeader({
               : `Clic para ordenar por ${title}`
           }
         >
-          <span className="font-bold uppercase tracking-wider truncate">{title}</span>
+          <span className="font-extrabold uppercase tracking-wider truncate">{title}</span>
           <span className="shrink-0 inline-flex items-center">
             {isSorted ? (
               sortDirection === "asc" ? (
@@ -160,10 +160,10 @@ export function ColumnHeader({
                 : `Filtrar, ordenar o cambiar ancho de ${title}`
             }
             className={cn(
-              "relative shrink-0 rounded p-1 transition-all cursor-pointer",
+              "relative shrink-0 rounded-md p-1 transition-all cursor-pointer",
               hasFilterActive
                 ? "bg-teal text-white shadow-xs ring-2 ring-teal/30"
-                : "text-ink-subtle/60 hover:bg-teal-soft hover:text-teal group-hover:opacity-100 opacity-70",
+                : "text-ink-subtle/60 hover:bg-teal-soft hover:text-teal group-hover:opacity-100 opacity-65",
               open && "bg-teal-soft text-teal opacity-100",
             )}
           >

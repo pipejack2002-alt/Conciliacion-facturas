@@ -232,147 +232,201 @@ export function UploadPanel() {
 
   const isReadyToReconcile = Boolean(dianFile && movFile && !busy);
 
+  const progressPct = isReadyToReconcile ? 100 : dianFile || movFile ? 52 : 8;
+
   return (
-    <div className="mx-auto max-w-5xl px-3 sm:px-6 pb-8 pt-1 sm:pt-2 relative overflow-x-clip">
-      {/* Glow de Fondo */}
-      <div className="pointer-events-none absolute -top-16 left-1/2 -translate-x-1/2 w-full max-w-[600px] h-[220px] bg-linear-to-b from-teal-500/10 via-emerald-500/5 to-transparent blur-3xl -z-10" />
+    <div className="mx-auto max-w-6xl px-3 sm:px-6 pb-12 pt-1 sm:pt-2 relative overflow-x-clip space-y-5 sm:space-y-6">
+      {/* Hero Ejecutivo de Alto Impacto */}
+      <section className="relative overflow-hidden rounded-3xl border border-teal-800/30 dark:border-teal-500/20 bg-linear-to-br from-slate-950 via-[#0b2329] to-teal-950 text-white shadow-xl">
+        <div className="pointer-events-none absolute inset-0 dot-grid-subtle opacity-25" />
+        <div className="pointer-events-none absolute -top-24 -right-24 size-80 rounded-full bg-teal-500/15 blur-3xl" />
+        <div className="pointer-events-none absolute -bottom-24 -left-16 size-72 rounded-full bg-emerald-500/10 blur-3xl" />
 
-      {/* Hero Header Corporativo */}
-      <div className="text-center max-w-2xl mx-auto mb-4 sm:mb-6 space-y-2 sm:space-y-2.5">
-        <div className="inline-flex items-center gap-2 rounded-full bg-bg-surface border border-teal/40 px-3 py-1 text-[11px] font-black text-teal shadow-2xs">
-          <span className="relative flex size-2">
-            <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-teal-400 opacity-75" />
-            <span className="relative inline-flex size-2 rounded-full bg-teal-600" />
-          </span>
-          <Sparkles className="size-3 text-teal" />
-          <span className="tracking-wide uppercase">Motor de Auditoría y Cruce Fiscal 2026</span>
+        <div className="relative px-5 py-6 sm:px-8 sm:py-8 lg:px-10 lg:py-9 flex flex-col lg:flex-row lg:items-center lg:justify-between gap-6">
+          <div className="max-w-2xl space-y-3.5 text-left">
+            <div className="inline-flex items-center gap-2 rounded-full bg-white/10 border border-teal-400/30 px-3 py-1 text-[11px] font-bold text-teal-200 backdrop-blur-sm">
+              <span className="relative flex size-2">
+                <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-emerald-400 opacity-75" />
+                <span className="relative inline-flex size-2 rounded-full bg-emerald-400" />
+              </span>
+              <Sparkles className="size-3 text-teal-300" />
+              <span className="tracking-wider uppercase">Motor de Auditoría y Cruce Fiscal 2026</span>
+            </div>
+
+            <h1 className="font-display text-2xl sm:text-3xl lg:text-[38px] font-extrabold tracking-tight text-white leading-[1.12]">
+              Conciliador de Facturas DIAN{" "}
+              <span className="bg-linear-to-r from-teal-300 via-emerald-300 to-teal-200 bg-clip-text text-transparent">
+                vs. Libros Contables
+              </span>
+            </h1>
+
+            <p className="text-xs sm:text-sm text-slate-300 leading-relaxed max-w-xl">
+              Cruce instantáneo de facturación electrónica contra tu ERP. Detecta facturas omitidas,{" "}
+              <strong className="text-white font-semibold">dobles causaciones con IVA duplicado</strong>, diferencias de retención y riesgo RADIAN Art. 771-2 en segundos.
+            </p>
+
+            {/* Capacidades clave */}
+            <div className="flex flex-wrap items-center gap-2 pt-0.5 text-[11px] font-semibold text-teal-100/90">
+              {[
+                "Cruce UBL 2.1 & Excel DIAN",
+                "Detector de Doble Registro",
+                "Control Art. 771-2 E.T.",
+                "100% Privado en tu Navegador",
+              ].map((cap) => (
+                <span
+                  key={cap}
+                  className="inline-flex items-center gap-1.5 rounded-lg bg-white/8 border border-white/12 px-2.5 py-1 backdrop-blur-xs"
+                >
+                  <CheckCircle2 className="size-3 text-emerald-400 shrink-0" />
+                  <span>{cap}</span>
+                </span>
+              ))}
+            </div>
+          </div>
+
+          {/* Acciones rápidas derecha */}
+          <div className="flex flex-col sm:flex-row lg:flex-col gap-2.5 shrink-0 lg:min-w-[240px]">
+            <button
+              type="button"
+              onClick={() => {
+                const demo = buildDemoConciliacionData();
+                setFiles(
+                  demo.dian,
+                  demo.mov,
+                  { dian: demo.dianName, mov: demo.movName },
+                  demo.period,
+                );
+              }}
+              className="inline-flex h-11 items-center justify-center gap-2 rounded-xl bg-linear-to-r from-teal-500 to-emerald-500 hover:from-teal-400 hover:to-emerald-400 px-4 text-xs font-extrabold text-slate-950 shadow-lg shadow-teal-950/40 transition-all hover:-translate-y-0.5 cursor-pointer"
+              title="Cargar caso real demostrativo con facturas DIAN, auxiliar contable Siigo, retenciones, notas crédito y nómina electrónica"
+            >
+              <Sparkles className="size-4 shrink-0" />
+              <span>Probar con Caso Demo</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setShowGuia(true)}
+              className="inline-flex h-10 items-center justify-center gap-1.5 rounded-xl bg-white/10 hover:bg-white/16 border border-white/15 px-4 text-xs font-bold text-white transition cursor-pointer backdrop-blur-xs"
+            >
+              <HelpCircle className="size-3.5 text-teal-300 shrink-0" />
+              <span>¿Cómo exportar? Ver Guía</span>
+            </button>
+
+            {historyCount > 0 && (
+              <button
+                type="button"
+                onClick={() => setShowHistory(true)}
+                className="inline-flex h-10 items-center justify-center gap-2 rounded-xl bg-white/6 hover:bg-white/12 border border-white/10 px-4 text-xs font-semibold text-teal-100 transition cursor-pointer"
+              >
+                <Building2 className="size-3.5 text-teal-300 shrink-0" />
+                <span>Historial guardado</span>
+                <span className="rounded-full bg-teal-400/20 border border-teal-300/30 px-2 py-0.5 text-[10px] font-black text-teal-200 tabular-nums">
+                  {historyCount}
+                </span>
+              </button>
+            )}
+          </div>
         </div>
+      </section>
 
-        <h1 className="font-display text-2xl sm:text-3xl lg:text-4xl font-extrabold tracking-tight text-ink leading-tight">
-          Conciliador de Facturas DIAN{" "}
-          <span className="bg-linear-to-r from-teal-700 via-teal-600 to-emerald-600 dark:from-teal-300 dark:to-emerald-300 bg-clip-text text-transparent">
-            vs. Libros Contables
+      {/* Pipeline interactivo de 3 pasos con barra de progreso real */}
+      <div className="executive-panel rounded-2xl p-3.5 sm:p-4 space-y-3">
+        <div className="flex items-center justify-between gap-2 text-[11px] font-semibold text-ink-muted">
+          <span className="uppercase tracking-wider font-bold text-ink">Flujo de auditoría rápida</span>
+          <span className="font-mono text-teal font-bold tabular-nums">
+            {isReadyToReconcile ? "Listo para ejecutar · 100%" : dianFile || movFile ? "1 de 2 archivos · 50%" : "Paso 1 de 2"}
           </span>
-        </h1>
-
-        <p className="text-xs sm:text-sm text-ink-muted leading-relaxed font-normal max-w-xl mx-auto">
-          Cruce automático e instantáneo de facturación electrónica. Identifique facturas no causadas, omisiones, diferencias en IVA y cruces con notas crédito en segundos.
-        </p>
-
-        {/* Barra de acceso rápido a la guía y demo */}
-        <div className="pt-0.5 flex flex-wrap items-center justify-center gap-2">
-          <button
-            type="button"
-            onClick={() => setShowGuia(true)}
-            className="inline-flex items-center gap-1.5 text-xs font-bold text-teal bg-bg-surface hover:bg-bg-subtle px-3 py-1.5 rounded-xl border border-line hover:border-teal shadow-2xs hover:shadow-xs transition cursor-pointer"
-          >
-            <HelpCircle className="size-3.5 text-teal" />
-            <span>¿Cómo exportar y conciliar? Ver Guía Rápida</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => {
-              const demo = buildDemoConciliacionData();
-              setFiles(
-                demo.dian,
-                demo.mov,
-                { dian: demo.dianName, mov: demo.movName },
-                demo.period,
-              );
-            }}
-            className="inline-flex items-center gap-1.5 text-xs font-bold text-white bg-teal hover:bg-teal-deep px-3.5 py-1.5 rounded-xl shadow-xs hover:shadow-sm transition cursor-pointer"
-            title="Cargar caso real demostrativo con facturas DIAN, auxiliar contable Siigo, retenciones, notas crédito y nómina electrónica"
-          >
-            <Sparkles className="size-3.5" />
-            <span>Probar con Caso Demo DIAN + Libros</span>
-          </button>
         </div>
-      </div>
-
-      {/* Stepper interactivo de 3 pasos */}
-      <div className="mb-4 sm:mb-6 grid grid-cols-3 gap-2 sm:gap-3">
-        <div
-          className={cn(
-            "p-2 sm:p-3 rounded-xl sm:rounded-2xl border transition-all flex items-center gap-2 sm:gap-3 shadow-2xs",
-            dianFile
-              ? "bg-teal-soft/20 border-teal/50 text-teal-deep dark:text-teal"
-              : "bg-bg-surface border-line text-ink"
-          )}
-        >
+        <div className="h-1.5 w-full overflow-hidden rounded-full bg-bg-subtle">
+          <div
+            className="h-full rounded-full bg-linear-to-r from-teal-600 to-emerald-500 transition-all duration-500 ease-out"
+            style={{ width: `${progressPct}%` }}
+          />
+        </div>
+        <div className="grid grid-cols-3 gap-2 sm:gap-3">
           <div
             className={cn(
-              "size-7 sm:size-8 rounded-lg sm:rounded-xl flex items-center justify-center font-black text-xs shrink-0 shadow-2xs",
+              "p-2.5 sm:p-3 rounded-xl border transition-all flex items-center gap-2.5",
               dianFile
-                ? "bg-teal text-white"
-                : "bg-bg-subtle text-ink-muted border border-line"
+                ? "bg-teal-soft/25 border-teal/50 text-teal-deep dark:text-teal"
+                : "bg-bg-subtle/50 border-line/80 text-ink"
             )}
           >
-            {dianFile ? <CheckCircle2 className="size-4" /> : "1"}
+            <div
+              className={cn(
+                "size-7 sm:size-8 rounded-lg flex items-center justify-center font-black text-xs shrink-0",
+                dianFile
+                  ? "bg-teal text-white shadow-xs"
+                  : "bg-bg-surface text-ink-muted border border-line"
+              )}
+            >
+              {dianFile ? <CheckCircle2 className="size-4" /> : "1"}
+            </div>
+            <div className="text-xs leading-tight min-w-0">
+              <span className="font-bold text-ink block text-xs sm:text-sm truncate">
+                Reporte DIAN
+              </span>
+              <span className="text-[10.5px] font-medium text-ink-subtle hidden sm:block truncate">
+                {dianFile ? "Archivo verificado" : "Excel / CSV / XML / ZIP"}
+              </span>
+            </div>
           </div>
-          <div className="text-xs leading-tight min-w-0">
-            <span className="font-extrabold text-ink block text-xs sm:text-sm truncate">
-              Reporte DIAN
-            </span>
-            <span className="text-[10px] sm:text-[11px] font-medium text-ink-subtle hidden sm:block truncate">
-              {dianFile ? "Archivo cargado" : "Documentos (.xlsx)"}
-            </span>
-          </div>
-        </div>
 
-        <div
-          className={cn(
-            "p-2 sm:p-3 rounded-xl sm:rounded-2xl border transition-all flex items-center gap-2 sm:gap-3 shadow-2xs",
-            movFile
-              ? "bg-teal-soft/20 border-teal/50 text-teal-deep dark:text-teal"
-              : "bg-bg-surface border-line text-ink"
-          )}
-        >
           <div
             className={cn(
-              "size-7 sm:size-8 rounded-lg sm:rounded-xl flex items-center justify-center font-black text-xs shrink-0 shadow-2xs",
+              "p-2.5 sm:p-3 rounded-xl border transition-all flex items-center gap-2.5",
               movFile
-                ? "bg-teal text-white"
-                : "bg-bg-subtle text-ink-muted border border-line"
+                ? "bg-teal-soft/25 border-teal/50 text-teal-deep dark:text-teal"
+                : "bg-bg-subtle/50 border-line/80 text-ink"
             )}
           >
-            {movFile ? <CheckCircle2 className="size-4" /> : "2"}
+            <div
+              className={cn(
+                "size-7 sm:size-8 rounded-lg flex items-center justify-center font-black text-xs shrink-0",
+                movFile
+                  ? "bg-teal text-white shadow-xs"
+                  : "bg-bg-surface text-ink-muted border border-line"
+              )}
+            >
+              {movFile ? <CheckCircle2 className="size-4" /> : "2"}
+            </div>
+            <div className="text-xs leading-tight min-w-0">
+              <span className="font-bold text-ink block text-xs sm:text-sm truncate">
+                Movimiento ERP
+              </span>
+              <span className="text-[10.5px] font-medium text-ink-subtle hidden sm:block truncate">
+                {movFile ? "Auxiliar verificado" : "Libro auxiliar contable"}
+              </span>
+            </div>
           </div>
-          <div className="text-xs leading-tight min-w-0">
-            <span className="font-extrabold text-ink block text-xs sm:text-sm truncate">
-              Movimiento ERP
-            </span>
-            <span className="text-[10px] sm:text-[11px] font-medium text-ink-subtle hidden sm:block truncate">
-              {movFile ? "Archivo cargado" : "Libro auxiliar (.xlsx)"}
-            </span>
-          </div>
-        </div>
 
-        <div
-          className={cn(
-            "p-2 sm:p-3 rounded-xl sm:rounded-2xl border transition-all flex items-center gap-2 sm:gap-3 shadow-2xs",
-            isReadyToReconcile
-              ? "bg-teal-soft/30 border-teal text-teal-deep dark:text-teal"
-              : "bg-bg-surface border-line text-ink"
-          )}
-        >
           <div
             className={cn(
-              "size-7 sm:size-8 rounded-lg sm:rounded-xl flex items-center justify-center font-black text-xs shrink-0 shadow-2xs",
+              "p-2.5 sm:p-3 rounded-xl border transition-all flex items-center gap-2.5",
               isReadyToReconcile
-                ? "bg-teal text-white animate-pulse"
-                : "bg-bg-subtle text-ink-subtle border border-line"
+                ? "bg-ok-bg/70 border-ok/40 text-ok"
+                : "bg-bg-subtle/50 border-line/80 text-ink"
             )}
           >
-            <Zap className="size-3.5 sm:size-4" />
-          </div>
-          <div className="text-xs leading-tight min-w-0">
-            <span className="font-extrabold text-ink block text-xs sm:text-sm truncate">
-              Cruce Listo
-            </span>
-            <span className="text-[10px] sm:text-[11px] font-medium text-ink-subtle hidden sm:block truncate">
-              {isReadyToReconcile ? "Listo para conciliar" : "Auditoría en 2 seg"}
-            </span>
+            <div
+              className={cn(
+                "size-7 sm:size-8 rounded-lg flex items-center justify-center font-black text-xs shrink-0",
+                isReadyToReconcile
+                  ? "bg-ok text-white animate-pulse shadow-xs"
+                  : "bg-bg-surface text-ink-subtle border border-line"
+              )}
+            >
+              <Zap className="size-3.5 sm:size-4" />
+            </div>
+            <div className="text-xs leading-tight min-w-0">
+              <span className="font-bold text-ink block text-xs sm:text-sm truncate">
+                Cruce Listo
+              </span>
+              <span className="text-[10.5px] font-medium text-ink-subtle hidden sm:block truncate">
+                {isReadyToReconcile ? "Haz clic en Conciliar" : "Auditoría en 2 seg"}
+              </span>
+            </div>
           </div>
         </div>
       </div>
@@ -658,12 +712,12 @@ function InteractiveDropCard({
       onDragLeave={onDragLeave}
       onDrop={onDrop}
       className={cn(
-        "relative flex min-h-[165px] sm:min-h-[175px] flex-col justify-between rounded-2xl border p-4 sm:p-5 transition-all duration-200 shadow-2xs",
+        "relative flex min-h-[185px] sm:min-h-[195px] flex-col justify-between rounded-2xl border p-5 transition-all duration-200 executive-panel",
         isDragging
-          ? "border-teal bg-teal-soft/30 shadow-md scale-[1.01]"
+          ? "border-teal bg-teal-soft/30 shadow-lg scale-[1.01] ring-2 ring-teal/30"
           : file
-            ? "border-teal/60 bg-bg-surface shadow-xs ring-1 ring-teal/20"
-            : "border-line bg-bg-surface hover:border-teal/50 hover:shadow-xs"
+            ? "border-teal/60 bg-bg-surface ring-1 ring-teal/20"
+            : "border-line bg-bg-surface hover:border-teal/50 hover:shadow-md"
       )}
     >
       {/* Contenido Principal */}

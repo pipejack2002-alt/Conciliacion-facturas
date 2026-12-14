@@ -82,25 +82,30 @@ function ConciliadorApp() {
     }
   }, [restoreActiveSession]);
 
+  const colaAlerts = result?.totals.cola ?? 0;
+
   return (
     <div className="min-h-screen bg-bg text-ink flex flex-col selection:bg-teal-soft selection:text-teal-deep">
       {/* Header Corporativo Ejecutivo */}
-      <header className="sticky top-0 z-30 border-b border-line bg-bg-surface/92 backdrop-blur-md px-3 py-2.5 sm:px-6 sm:py-3 lg:px-8 shadow-2xs">
-        <div className="mx-auto flex w-full max-w-[1600px] flex-wrap items-center justify-between gap-2.5 sm:gap-3">
+      <header className="sticky top-0 z-30 border-b border-line/80 glass-card shadow-xs">
+        <div className="h-[2.5px] w-full bg-linear-to-r from-teal-700 via-emerald-500 to-teal-600" />
+        <div className="mx-auto flex w-full max-w-[1680px] flex-wrap items-center justify-between gap-2.5 sm:gap-4 px-3 py-2.5 sm:px-6 lg:px-8">
           {/* Logo y Nombre del Conciliador */}
-          <div className="flex items-center gap-2.5 sm:gap-3 min-w-0">
-            <AppLogo className="size-8 sm:size-9 shrink-0 shadow-xs" />
+          <div className="flex items-center gap-3 min-w-0">
+            <AppLogo className="size-9 shrink-0 shadow-sm ring-1 ring-teal/20 rounded-xl" />
             <div className="min-w-0">
               <div className="flex items-center gap-2">
-                <span className="font-display font-extrabold text-sm sm:text-base tracking-tight text-ink truncate">
+                <span className="font-display font-extrabold text-sm sm:text-[15px] tracking-tight text-ink truncate">
                   Conciliador Fiscal & Bancario
                 </span>
-                <span className="hidden xs:inline-block sm:inline-block rounded-md bg-teal-soft border border-teal/30 px-2 py-0.5 text-[10px] font-black uppercase tracking-wider text-teal-deep dark:text-teal shrink-0">
+                <span className="hidden sm:inline-flex items-center rounded-md bg-teal-soft border border-teal/25 px-1.5 py-0.5 text-[10px] font-black uppercase tracking-wider text-teal-deep dark:text-teal shrink-0">
                   TributoApp
                 </span>
               </div>
-              <p className="text-[11px] text-ink-muted font-medium hidden md:block">
-                Cruce Inteligente de Facturas DIAN, Libros ERP y Bancos
+              <p className="text-[11px] text-ink-subtle font-medium hidden md:block truncate">
+                {result
+                  ? `${result.company.nombre} · NIT ${result.company.nit}`
+                  : "Auditoría Inteligente DIAN, Libros ERP y Bancos"}
               </p>
             </div>
           </div>
@@ -108,30 +113,42 @@ function ConciliadorApp() {
           {/* Selector de Módulos (Tabs Principales de la Suite) */}
           <nav
             aria-label="Módulos principales"
-            className="order-3 sm:order-2 flex w-full sm:w-auto items-center gap-1 rounded-xl border border-line bg-bg-subtle/80 p-1 shadow-2xs"
+            className="order-3 sm:order-2 flex w-full sm:w-auto items-center gap-1 rounded-xl border border-line/90 bg-bg-subtle/90 p-1 shadow-inner"
           >
             <button
               type="button"
               onClick={() => setActiveModule("dian")}
               className={cn(
-                "flex-1 sm:flex-initial flex items-center justify-center gap-1.5 px-2.5 sm:px-3.5 py-1.5 rounded-lg text-xs font-bold transition cursor-pointer select-none whitespace-nowrap",
+                "flex-1 sm:flex-initial flex items-center justify-center gap-1.5 px-3 sm:px-4 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer select-none whitespace-nowrap",
                 activeModule === "dian"
-                  ? "bg-teal text-white shadow-xs font-extrabold"
-                  : "text-ink-muted hover:text-ink hover:bg-bg-surface"
+                  ? "bg-teal text-white shadow-sm ring-1 ring-teal-deep/20 font-extrabold"
+                  : "text-ink-muted hover:text-ink hover:bg-bg-surface/80"
               )}
             >
               <FileCheck className="size-3.5 shrink-0" />
               <span>Conciliador DIAN</span>
+              {colaAlerts > 0 && (
+                <span
+                  className={cn(
+                    "ml-0.5 inline-flex items-center justify-center min-w-[18px] h-[18px] rounded-full px-1 text-[10px] font-black tabular-nums",
+                    activeModule === "dian"
+                      ? "bg-white/20 text-white"
+                      : "bg-danger/15 text-danger border border-danger/25"
+                  )}
+                >
+                  {colaAlerts}
+                </span>
+              )}
             </button>
 
             <button
               type="button"
               onClick={() => setActiveModule("dashboard_bi")}
               className={cn(
-                "flex-1 sm:flex-initial flex items-center justify-center gap-1.5 px-2.5 sm:px-3.5 py-1.5 rounded-lg text-xs font-bold transition cursor-pointer select-none whitespace-nowrap",
+                "flex-1 sm:flex-initial flex items-center justify-center gap-1.5 px-3 sm:px-4 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer select-none whitespace-nowrap",
                 activeModule === "dashboard_bi"
-                  ? "bg-teal text-white shadow-xs font-extrabold"
-                  : "text-ink-muted hover:text-ink hover:bg-bg-surface"
+                  ? "bg-teal text-white shadow-sm ring-1 ring-teal-deep/20 font-extrabold"
+                  : "text-ink-muted hover:text-ink hover:bg-bg-surface/80"
               )}
             >
               <BarChart3 className="size-3.5 shrink-0" />
@@ -142,10 +159,10 @@ function ConciliadorApp() {
               type="button"
               onClick={() => setActiveModule("bancos")}
               className={cn(
-                "flex-1 sm:flex-initial flex items-center justify-center gap-1.5 px-2.5 sm:px-3.5 py-1.5 rounded-lg text-xs font-bold transition cursor-pointer select-none whitespace-nowrap",
+                "flex-1 sm:flex-initial flex items-center justify-center gap-1.5 px-3 sm:px-4 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer select-none whitespace-nowrap",
                 activeModule === "bancos"
-                  ? "bg-teal text-white shadow-xs font-extrabold"
-                  : "text-ink-muted hover:text-ink hover:bg-bg-surface"
+                  ? "bg-teal text-white shadow-sm ring-1 ring-teal-deep/20 font-extrabold"
+                  : "text-ink-muted hover:text-ink hover:bg-bg-surface/80"
               )}
             >
               <Landmark className="size-3.5 shrink-0" />
@@ -155,17 +172,13 @@ function ConciliadorApp() {
 
           {/* Acciones Derecha: Modo Oscuro, User Badge, Link */}
           <div className="order-2 sm:order-3 flex items-center gap-2 text-xs shrink-0">
-            {/* Toggle de Modo Oscuro Ejecutivo */}
             <ThemeToggle />
-
-            {/* Badge de usuario / sesión verificada */}
             <TributoUserBadge />
-
             <a
               href="https://www.tributoapp.me"
               target="_blank"
               rel="noopener noreferrer"
-              className="hidden xl:inline-flex items-center gap-1.5 rounded-lg border border-line bg-bg-elevated px-3 py-1.5 font-medium text-ink-muted hover:border-teal hover:text-teal transition"
+              className="hidden xl:inline-flex items-center gap-1.5 rounded-lg border border-line bg-bg-surface px-3 py-1.5 font-semibold text-ink-muted hover:border-teal hover:text-teal transition shadow-2xs"
             >
               <span>TributoApp.me</span>
             </a>

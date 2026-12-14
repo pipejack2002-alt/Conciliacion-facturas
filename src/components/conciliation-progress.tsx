@@ -1,7 +1,8 @@
-import { AlertCircle, ShieldCheck, Sparkles } from "lucide-react";
+import { AlertCircle, CheckCircle2, Copy, FileText, ShieldCheck, Sparkles } from "lucide-react";
 import { formatMoney } from "@/lib/format";
 import type { ConciliacionResult } from "@/lib/types";
 import type { TabId } from "@/lib/store";
+import { cn } from "@/lib/cn";
 
 interface Props {
   result: ConciliacionResult;
@@ -16,116 +17,158 @@ export function ConciliationProgress({ result, currentTab, onSelectTab }: Props)
   const conciliados = totals.conciliados || 0;
   const pendientes = totals.pendientesRecibidos || 0;
   const crucesNc = totals.crucesNc || 0;
+  const duplicados = totals.duplicados || 0;
+  const diferencias = totals.diferencias || 0;
+  const hallazgosCriticos = duplicados + diferencias;
   const soloSiigo = totals.soloSiigo || 0;
 
-  // Porcentajes para la barra segmentada
+  // Porcentajes proporcionales para la barra segmentada
   const pctConciliado = Math.round((conciliados / totalOperativos) * 100);
   const pctCruces = Math.round((crucesNc / totalOperativos) * 100);
+  const pctCriticos = Math.round((hallazgosCriticos / totalOperativos) * 100);
   const pctPendientes = Math.round((pendientes / totalOperativos) * 100);
-  const pctSoloSiigo = Math.max(0, 100 - pctConciliado - pctCruces - pctPendientes);
+  const pctResto = Math.max(0, 100 - pctConciliado - pctCruces - pctCriticos - pctPendientes);
 
   const efectividadCompras = Math.round(totals.pctRecibidos * 100);
 
   return (
-    <div className="overflow-hidden rounded-xl border border-line bg-linear-to-b from-bg-surface to-bg-subtle/40 p-4 shadow-sm sm:p-5 transition-all">
-      {/* Top Header con Badge Corporativo */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3">
-        <div className="flex items-center gap-2.5">
-          <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-teal-soft text-teal font-bold text-sm shadow-xs">
-            <Sparkles className="size-4" />
-          </div>
-          <div>
-            <div className="flex items-center gap-2">
-              <h3 className="text-sm font-bold text-ink">
-                Estado de Cobertura y Efectividad de Conciliación
-              </h3>
-              {totals.cola === 0 ? (
-                <span className="inline-flex items-center gap-1 rounded-full bg-ok-bg px-2 py-0.5 text-[11px] font-semibold text-ok border border-ok/20">
-                  <ShieldCheck className="size-3" />
-                  Auditoría al día
-                </span>
-              ) : (
-                <span className="inline-flex items-center gap-1 rounded-full bg-warn-bg px-2 py-0.5 text-[11px] font-semibold text-warn border border-warn/20">
-                  <AlertCircle className="size-3" />
-                  {totals.cola} por revisar
-                </span>
-              )}
+    <div className="executive-panel overflow-hidden rounded-2xl">
+      {/* Cabecera Ejecutiva con Efectividad */}
+      <div className="relative overflow-hidden bg-linear-to-r from-slate-950 via-[#0d242a] to-teal-950 px-5 py-4 sm:px-6 sm:py-5 text-white">
+        <div className="pointer-events-none absolute inset-0 dot-grid-subtle opacity-20" />
+        <div className="relative flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+          <div className="flex items-start sm:items-center gap-3 min-w-0">
+            <div className="flex size-10 shrink-0 items-center justify-center rounded-xl bg-teal-400/15 border border-teal-400/30 text-teal-300 shadow-xs">
+              <Sparkles className="size-5" />
             </div>
-            <p className="text-xs text-ink-muted">
-              Cruce automático entre comprobantes contables y facturación electrónica DIAN
-            </p>
+            <div className="min-w-0">
+              <div className="flex flex-wrap items-center gap-2">
+                <h3 className="font-display text-sm sm:text-base font-extrabold tracking-tight text-white">
+                  Cobertura y Efectividad de Conciliación
+                </h3>
+                {totals.cola === 0 ? (
+                  <span className="inline-flex items-center gap-1 rounded-full bg-emerald-400/15 border border-emerald-400/30 px-2.5 py-0.5 text-[11px] font-bold text-emerald-300">
+                    <ShieldCheck className="size-3" />
+                    Auditoría al día
+                  </span>
+                ) : (
+                  <span className="inline-flex items-center gap-1 rounded-full bg-rose-500/20 border border-rose-400/35 px-2.5 py-0.5 text-[11px] font-bold text-rose-200">
+                    <AlertCircle className="size-3" />
+                    {totals.cola} {totals.cola === 1 ? "alerta por revisar" : "alertas por revisar"}
+                  </span>
+                )}
+              </div>
+              <p className="text-xs text-slate-300/90 mt-0.5">
+                Cruce automático entre comprobantes ERP y facturación electrónica DIAN ·{" "}
+                <span className="text-teal-200 font-semibold">{totals.recibidos} compras auditadas</span>
+              </p>
+            </div>
+          </div>
+
+          {/* Métrica Principal */}
+          <div className="flex items-center gap-4 self-start sm:self-auto shrink-0">
+            <div className="text-left sm:text-right">
+              <div className="flex items-baseline gap-1.5 sm:justify-end">
+                <span className="font-display text-3xl sm:text-4xl font-black tracking-tight tabular-nums text-emerald-300">
+                  {efectividadCompras}%
+                </span>
+              </div>
+              <span className="text-[11px] font-semibold text-slate-300 block -mt-0.5">
+                de compras conciliadas
+              </span>
+            </div>
           </div>
         </div>
 
-        {/* Cifra de Efectividad */}
-        <div className="flex items-baseline gap-2 self-start sm:self-auto">
-          <span className="font-display text-2xl sm:text-3xl font-extrabold tracking-tight tabular-nums text-teal">
-            {efectividadCompras}%
-          </span>
-          <span className="text-xs font-medium text-ink-muted">
-            de compras conciliadas
-          </span>
+        {/* Barra Segmentada Multicolor de Cobertura */}
+        <div className="relative mt-4">
+          <div className="relative h-2.5 w-full overflow-hidden rounded-full bg-white/12 flex gap-0.5 p-[1px]">
+            {pctConciliado > 0 && (
+              <div
+                style={{ width: `${pctConciliado}%` }}
+                className="h-full rounded-full bg-linear-to-r from-emerald-400 to-teal-400 transition-all duration-500 ease-out"
+                title={`Conciliados OK: ${conciliados} docs (${pctConciliado}%)`}
+              />
+            )}
+            {pctCruces > 0 && (
+              <div
+                style={{ width: `${pctCruces}%` }}
+                className="h-full rounded-full bg-sky-400 transition-all duration-500 ease-out"
+                title={`Cruces NC: ${crucesNc} (${pctCruces}%)`}
+              />
+            )}
+            {pctCriticos > 0 && (
+              <div
+                style={{ width: `${Math.max(pctCriticos, 2)}%` }}
+                className="h-full rounded-full bg-rose-500 transition-all duration-500 ease-out"
+                title={`Doble registro / Diferencias: ${hallazgosCriticos}`}
+              />
+            )}
+            {pctPendientes > 0 && (
+              <div
+                style={{ width: `${Math.max(pctPendientes, 2)}%` }}
+                className="h-full rounded-full bg-amber-400 transition-all duration-500 ease-out"
+                title={`Por registrar: ${pendientes} docs`}
+              />
+            )}
+            {pctResto > 0 && (
+              <div
+                style={{ width: `${pctResto}%` }}
+                className="h-full rounded-full bg-indigo-400/75 transition-all duration-500 ease-out"
+                title={`Emitidos / Auxiliares: ${pctResto}%`}
+              />
+            )}
+          </div>
+          <div className="mt-2 flex flex-wrap items-center gap-x-4 gap-y-1 text-[10.5px] font-medium text-slate-300/90">
+            <span className="inline-flex items-center gap-1.5">
+              <span className="size-2 rounded-full bg-emerald-400" />
+              Registrados ({conciliados})
+            </span>
+            {hallazgosCriticos > 0 && (
+              <span className="inline-flex items-center gap-1.5 text-rose-200 font-semibold">
+                <span className="size-2 rounded-full bg-rose-500" />
+                Dobles / Diferencias ({hallazgosCriticos})
+              </span>
+            )}
+            <span className="inline-flex items-center gap-1.5">
+              <span className="size-2 rounded-full bg-amber-400" />
+              Por registrar ({pendientes})
+            </span>
+            <span className="inline-flex items-center gap-1.5">
+              <span className="size-2 rounded-full bg-indigo-400" />
+              Solo libros ({soloSiigo})
+            </span>
+          </div>
         </div>
       </div>
 
-      {/* Barra Segmentada Multicolor */}
-      <div className="mt-2">
-        <div className="relative h-2.5 w-full overflow-hidden rounded-full bg-line/60 flex">
-          {pctConciliado > 0 && (
-            <div
-              style={{ width: `${pctConciliado}%` }}
-              className="h-full bg-ok transition-all duration-500 ease-out"
-              title={`Conciliados OK: ${pctConciliado}%`}
-            />
-          )}
-          {pctCruces > 0 && (
-            <div
-              style={{ width: `${pctCruces}%` }}
-              className="h-full bg-info transition-all duration-500 ease-out"
-              title={`Cruces NC: ${pctCruces}%`}
-            />
-          )}
-          {pctPendientes > 0 && (
-            <div
-              style={{ width: `${pctPendientes}%` }}
-              className="h-full bg-warn transition-all duration-500 ease-out"
-              title={`Por registrar: ${pctPendientes}%`}
-            />
-          )}
-          {pctSoloSiigo > 0 && (
-            <div
-              style={{ width: `${pctSoloSiigo}%` }}
-              className="h-full bg-indigo-400 transition-all duration-500 ease-out"
-              title={`Solo en libros: ${pctSoloSiigo}%`}
-            />
-          )}
-        </div>
-      </div>
-
-      {/* Segment Pills Interactivas */}
-      <div className="mt-4 grid grid-cols-2 gap-2 sm:grid-cols-4">
-        {/* 1. Conciliados OK */}
+      {/* 4 Segmentos Interactivos Bento */}
+      <div className="grid grid-cols-2 lg:grid-cols-4 gap-px bg-line/70">
+        {/* 1. Registrados OK */}
         <button
           type="button"
           onClick={() => onSelectTab("conciliado")}
-          className={`group flex items-center justify-between rounded-lg border p-2.5 text-left transition-all ${
+          className={cn(
+            "group flex items-center justify-between gap-2 px-4 py-3 text-left transition-colors cursor-pointer bg-bg-surface",
             currentTab === "conciliado"
-              ? "border-ok bg-ok-bg/60 shadow-xs ring-1 ring-ok/30"
-              : "border-line bg-bg-surface hover:border-ok/40 hover:bg-ok-bg/20"
-          }`}
+              ? "bg-ok-bg/75"
+              : "hover:bg-bg-subtle/60",
+          )}
         >
-          <div className="flex items-center gap-2">
-            <span className="flex size-2 rounded-full bg-ok" />
-            <div>
-              <div className="text-[11px] font-semibold text-ink-muted group-hover:text-ink">
+          <div className="flex items-center gap-2.5 min-w-0">
+            <span className="flex size-8 shrink-0 items-center justify-center rounded-lg bg-ok-bg text-ok border border-ok/20">
+              <CheckCircle2 className="size-4" />
+            </span>
+            <div className="min-w-0">
+              <div className="text-[11px] font-semibold text-ink-subtle group-hover:text-ink truncate">
                 Registrados OK
               </div>
-              <div className="text-xs font-bold text-ink">
-                {conciliados} docs
+              <div className="text-sm font-extrabold text-ink tabular-nums">
+                {conciliados} <span className="text-[11px] font-semibold text-ink-muted">docs</span>
               </div>
             </div>
           </div>
-          <span className="text-[11px] font-medium text-ok">
+          <span className="text-xs font-bold text-ok font-mono tabular-nums shrink-0">
             {formatMoney(totals.valorDian - totals.valorPendienteRecibido)}
           </span>
         </button>
@@ -134,24 +177,27 @@ export function ConciliationProgress({ result, currentTab, onSelectTab }: Props)
         <button
           type="button"
           onClick={() => onSelectTab("pendiente")}
-          className={`group flex items-center justify-between rounded-lg border p-2.5 text-left transition-all ${
+          className={cn(
+            "group flex items-center justify-between gap-2 px-4 py-3 text-left transition-colors cursor-pointer bg-bg-surface",
             currentTab === "pendiente"
-              ? "border-warn bg-warn-bg/60 shadow-xs ring-1 ring-warn/30"
-              : "border-line bg-bg-surface hover:border-warn/40 hover:bg-warn-bg/20"
-          }`}
+              ? "bg-warn-bg/75"
+              : "hover:bg-bg-subtle/60",
+          )}
         >
-          <div className="flex items-center gap-2">
-            <span className="flex size-2 rounded-full bg-warn" />
-            <div>
-              <div className="text-[11px] font-semibold text-ink-muted group-hover:text-ink">
+          <div className="flex items-center gap-2.5 min-w-0">
+            <span className="flex size-8 shrink-0 items-center justify-center rounded-lg bg-warn-bg text-warn border border-warn/20">
+              <AlertCircle className="size-4" />
+            </span>
+            <div className="min-w-0">
+              <div className="text-[11px] font-semibold text-ink-subtle group-hover:text-ink truncate">
                 Por Registrar
               </div>
-              <div className="text-xs font-bold text-ink">
-                {pendientes} docs
+              <div className="text-sm font-extrabold text-ink tabular-nums">
+                {pendientes} <span className="text-[11px] font-semibold text-ink-muted">docs</span>
               </div>
             </div>
           </div>
-          <span className="text-[11px] font-medium text-warn">
+          <span className="text-xs font-bold text-warn font-mono tabular-nums shrink-0">
             {formatMoney(totals.valorPendienteRecibido)}
           </span>
         </button>
@@ -160,24 +206,27 @@ export function ConciliationProgress({ result, currentTab, onSelectTab }: Props)
         <button
           type="button"
           onClick={() => onSelectTab("solo_siigo")}
-          className={`group flex items-center justify-between rounded-lg border p-2.5 text-left transition-all ${
+          className={cn(
+            "group flex items-center justify-between gap-2 px-4 py-3 text-left transition-colors cursor-pointer bg-bg-surface",
             currentTab === "solo_siigo"
-              ? "border-indigo-400 bg-indigo-50/70 dark:border-indigo-500/60 dark:bg-indigo-950/50 shadow-xs ring-1 ring-indigo-300/60 dark:ring-indigo-500/30"
-              : "border-line bg-bg-surface hover:border-indigo-300 dark:hover:border-indigo-500/50 hover:bg-indigo-50/30 dark:hover:bg-indigo-950/30"
-          }`}
+              ? "bg-info-bg/75"
+              : "hover:bg-bg-subtle/60",
+          )}
         >
-          <div className="flex items-center gap-2">
-            <span className="flex size-2 rounded-full bg-indigo-500 dark:bg-indigo-400" />
-            <div>
-              <div className="text-[11px] font-semibold text-ink-muted group-hover:text-ink">
+          <div className="flex items-center gap-2.5 min-w-0">
+            <span className="flex size-8 shrink-0 items-center justify-center rounded-lg bg-info-bg text-info border border-info/20">
+              <FileText className="size-4" />
+            </span>
+            <div className="min-w-0">
+              <div className="text-[11px] font-semibold text-ink-subtle group-hover:text-ink truncate">
                 Solo Libros
               </div>
-              <div className="text-xs font-bold text-ink">
-                {soloSiigo} reg.
+              <div className="text-sm font-extrabold text-ink tabular-nums">
+                {soloSiigo} <span className="text-[11px] font-semibold text-ink-muted">reg.</span>
               </div>
             </div>
           </div>
-          <span className="text-[11px] font-medium text-indigo-600 dark:text-indigo-300">
+          <span className="text-[11px] font-bold text-info shrink-0">
             Auxiliares
           </span>
         </button>
@@ -186,25 +235,40 @@ export function ConciliationProgress({ result, currentTab, onSelectTab }: Props)
         <button
           type="button"
           onClick={() => onSelectTab("cola")}
-          className={`group flex items-center justify-between rounded-lg border p-2.5 text-left transition-all ${
+          className={cn(
+            "group flex items-center justify-between gap-2 px-4 py-3 text-left transition-colors cursor-pointer bg-bg-surface",
             currentTab === "cola"
-              ? "border-teal bg-teal-soft/40 shadow-xs ring-1 ring-teal/30"
-              : "border-line bg-bg-surface hover:border-teal/40 hover:bg-teal-soft/20"
-          }`}
+              ? "bg-teal-soft/50"
+              : "hover:bg-bg-subtle/60",
+          )}
         >
-          <div className="flex items-center gap-2">
-            <span className={`flex size-2 rounded-full ${totals.cola === 0 ? "bg-ok" : "bg-danger"}`} />
-            <div>
-              <div className="text-[11px] font-semibold text-ink-muted group-hover:text-ink">
-                En Cola
+          <div className="flex items-center gap-2.5 min-w-0">
+            <span
+              className={cn(
+                "flex size-8 shrink-0 items-center justify-center rounded-lg border",
+                totals.cola === 0
+                  ? "bg-ok-bg text-ok border-ok/20"
+                  : "bg-danger-bg text-danger border-danger/25",
+              )}
+            >
+              <Copy className="size-4" />
+            </span>
+            <div className="min-w-0">
+              <div className="text-[11px] font-semibold text-ink-subtle group-hover:text-ink truncate">
+                En Cola de Auditoría
               </div>
-              <div className="text-xs font-bold text-ink">
-                {totals.cola === 0 ? "0 alertas" : `${totals.cola} alertas`}
+              <div className="text-sm font-extrabold text-ink tabular-nums">
+                {totals.cola === 0 ? "Al día" : `${totals.cola} alertas`}
               </div>
             </div>
           </div>
-          <span className={`text-[11px] font-medium ${totals.cola === 0 ? "text-ok" : "text-danger"}`}>
-            {totals.cola === 0 ? "Al día" : formatMoney(totals.valorCola)}
+          <span
+            className={cn(
+              "text-xs font-bold font-mono tabular-nums shrink-0",
+              totals.cola === 0 ? "text-ok" : "text-danger",
+            )}
+          >
+            {totals.cola === 0 ? "0 riesgo" : formatMoney(totals.valorCola)}
           </span>
         </button>
       </div>

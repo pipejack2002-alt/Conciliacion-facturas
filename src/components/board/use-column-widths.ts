@@ -1,136 +1,241 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type RefObject } from "react";
 import {
   clampColumnWidth,
   clearColumnWidthsFromStorage,
   fitColumnsToContainerWidth,
   getDefaultColumnWidths,
   hasCustomColumnWidths,
+  hasStoredColumnWidths,
   loadColumnWidthsFromStorage,
   saveColumnWidthsToStorage,
   scaleAllColumnsPreset,
+  scaleWidthsByFactor,
   stepColumnWidth,
   toggleAutoExpandColumnWidth,
   type ColumnResizeSpec,
 } from "@/lib/column-resize";
 
+export interface UseColumnWidthsOptions {
+  containerRef?: RefObject<HTMLElement | null>;
+  /** Ancho fijo reservado fuera de las columnas redimensionables (ej. checkbox 40px) */
+  reservedWidth?: number;
+  /** Desactivar autoajuste automático en vistas compactas si se desea */
+  enableAutoFit?: boolean;
+}
+
 export function useColumnWidths<K extends string>(
   storageKey: string,
   specs: Record<K, ColumnResizeSpec>,
+  options?: UseColumnWidthsOptions,
 ) {
-  const [widths, setWidths] = useState<Record<K, number>>(() =>
+  const containerRef = options?.containerRef;
+  const reservedWidth = options?.reservedWidth ?? 0;
+  const enableAutoFit = options?.enableAutoFit ?? true;
+
+  const [manualWidths, setManualWidths] = useState<Record<K, number>>(() =>
     loadColumnWidthsFromStorage(storageKey, specs),
   );
+  const [isAutoFit, setIsAutoFit] = useState<boolean>(
+    () => enableAutoFit && !hasStoredColumnWidths(storageKey),
+  );
+  const [containerWidth, setContainerWidth] = useState<number>(0);
 
-  // Sincronizar con localStorage en cliente tras hidratación
+  // Sincronizar con localStorage tras hidratación en cliente
   useEffect(() => {
-    setWidths(loadColumnWidthsFromStorage(storageKey, specs));
-  }, [storageKey, specs]);
+    const stored = hasStoredColumnWidths(storageKey);
+    setManualWidths(loadColumnWidthsFromStorage(storageKey, specs));
+    setIsAutoFit(enableAutoFit && !stored);
+  }, [storageKey, specs, enableAutoFit]);
+
+  // Observar dinámicamente el ancho real del contenedor para autoadaptación fluida
+  useEffect(() => {
+    if (!containerRef) return;
+    const el = containerRef.current;
+    if (!el) return;
+
+    const measure = () => {
+      const w = Math.floor(el.clientWidth);
+      if (w > 0) {
+        setContainerWidth((prev) => (Math.abs(prev - w) >= 2 ? w : prev));
+      }
+    };
+
+    measure();
+
+    let ro: ResizeObserver | null = null;
+    if (typeof ResizeObserver !== "undefined") {
+      ro = new ResizeObserver(() => measure());
+      ro.observe(el);
+    }
+    window.addEventListener("resize", measure);
+    return () => {
+      ro?.disconnect();
+      window.removeEventListener("resize", measure);
+    };
+  }, [containerRef]);
+
+  // Anchos efectivos: cuando autoFit está activo y conocemos el ancho del contenedor,
+  // se distribuye exactamente el 100% del ancho disponible sin dejar espacios muertos.
+  const effectiveWidths = useMemo<Record<K, number>>(() => {
+    if (isAutoFit && enableAutoFit && containerWidth > 280) {
+      const usable = Math.max(240, containerWidth - reservedWidth);
+      return fitColumnsToContainerWidth(getDefaultColumnWidths(specs), specs, usable);
+    }
+    return manualWidths;
+  }, [isAutoFit, enableAutoFit, containerWidth, reservedWidth, specs, manualWidths]);
+
+  // Referencia viva a los anchos visibles para anclar suavemente el primer arrastre manual
+  const effectiveRef = useRef(effectiveWidths);
+  effectiveRef.current = effectiveWidths;
 
   const setColumnWidth = useCallback(
     (key: K, nextWidth: number) => {
-      setWidths((prev) => {
-        const clamped = clampColumnWidth(nextWidth, specs[key]);
-        if (prev[key] === clamped) return prev;
-        const next = { ...prev, [key]: clamped };
+      const clamped = clampColumnWidth(nextWidth, specs[key]);
+      setIsAutoFit(false);
+      setManualWidths((prev) => {
+        const base = isAutoFit ? effectiveRef.current : prev;
+        if (base[key] === clamped) return base;
+        const next = { ...base, [key]: clamped };
         saveColumnWidthsToStorage(storageKey, next);
         return next;
       });
     },
-    [storageKey, specs],
+    [storageKey, specs, isAutoFit],
   );
 
   const nudgeColumnWidth = useCallback(
     (key: K, direction: "increase" | "decrease") => {
-      setWidths((prev) => {
-        const current = prev[key] ?? specs[key].defaultWidth;
+      setIsAutoFit(false);
+      setManualWidths((prev) => {
+        const base = isAutoFit ? effectiveRef.current : prev;
+        const current = base[key] ?? specs[key].defaultWidth;
         const updated = stepColumnWidth(current, direction, specs[key]);
-        if (updated === current) return prev;
-        const next = { ...prev, [key]: updated };
+        if (updated === current) return base;
+        const next = { ...base, [key]: updated };
         saveColumnWidthsToStorage(storageKey, next);
         return next;
       });
     },
-    [storageKey, specs],
+    [storageKey, specs, isAutoFit],
+  );
+
+  const stepAllColumns = useCallback(
+    (direction: "increase" | "decrease") => {
+      const factor = direction === "increase" ? 1.1 : 0.9;
+      setIsAutoFit(false);
+      setManualWidths((prev) => {
+        const base = isAutoFit ? effectiveRef.current : prev;
+        const next = scaleWidthsByFactor(base, specs, factor);
+        saveColumnWidthsToStorage(storageKey, next);
+        return next;
+      });
+    },
+    [storageKey, specs, isAutoFit],
   );
 
   const toggleColumnAutoExpand = useCallback(
     (key: K) => {
-      setWidths((prev) => {
-        const current = prev[key] ?? specs[key].defaultWidth;
+      setIsAutoFit(false);
+      setManualWidths((prev) => {
+        const base = isAutoFit ? effectiveRef.current : prev;
+        const current = base[key] ?? specs[key].defaultWidth;
         const updated = toggleAutoExpandColumnWidth(current, specs[key]);
-        const next = { ...prev, [key]: updated };
+        const next = { ...base, [key]: updated };
         saveColumnWidthsToStorage(storageKey, next);
         return next;
       });
     },
-    [storageKey, specs],
+    [storageKey, specs, isAutoFit],
   );
 
   const resetColumnWidth = useCallback(
     (key: K) => {
-      setWidths((prev) => {
+      setManualWidths((prev) => {
+        const base = isAutoFit ? effectiveRef.current : prev;
         const def = specs[key].defaultWidth;
-        if (prev[key] === def) return prev;
-        const next = { ...prev, [key]: def };
+        if (base[key] === def) return base;
+        const next = { ...base, [key]: def };
         if (hasCustomColumnWidths(next, specs)) {
           saveColumnWidthsToStorage(storageKey, next);
         } else {
           clearColumnWidthsFromStorage(storageKey);
+          if (enableAutoFit) setIsAutoFit(true);
         }
         return next;
       });
     },
-    [storageKey, specs],
+    [storageKey, specs, isAutoFit, enableAutoFit],
   );
 
   const resetAllWidths = useCallback(() => {
     const defaults = getDefaultColumnWidths(specs);
-    setWidths(defaults);
+    setManualWidths(defaults);
     clearColumnWidthsFromStorage(storageKey);
-  }, [storageKey, specs]);
+    setIsAutoFit(enableAutoFit);
+  }, [storageKey, specs, enableAutoFit]);
 
   const applyPreset = useCallback(
     (preset: "compact" | "normal" | "wide") => {
-      const next = scaleAllColumnsPreset(specs, preset);
-      setWidths(next);
       if (preset === "normal") {
+        const defaults = getDefaultColumnWidths(specs);
+        setManualWidths(defaults);
         clearColumnWidthsFromStorage(storageKey);
-      } else {
-        saveColumnWidthsToStorage(storageKey, next);
+        setIsAutoFit(enableAutoFit);
+        return;
       }
+      const next = scaleAllColumnsPreset(specs, preset);
+      setIsAutoFit(false);
+      setManualWidths(next);
+      saveColumnWidthsToStorage(storageKey, next);
     },
-    [storageKey, specs],
+    [storageKey, specs, enableAutoFit],
   );
 
   const fitToContainer = useCallback(
-    (availableWidth: number) => {
-      setWidths((prev) => {
-        const next = fitColumnsToContainerWidth(prev, specs, availableWidth);
-        saveColumnWidthsToStorage(storageKey, next);
-        return next;
-      });
+    (availableWidth?: number) => {
+      clearColumnWidthsFromStorage(storageKey);
+      if (enableAutoFit && containerRef) {
+        setIsAutoFit(true);
+        const w = availableWidth ?? Math.floor((containerRef.current?.clientWidth || 0) - reservedWidth);
+        if (w > 240) {
+          setManualWidths(fitColumnsToContainerWidth(getDefaultColumnWidths(specs), specs, w));
+        }
+        return;
+      }
+      const target = availableWidth ?? Math.floor((containerRef?.current?.clientWidth || 0) - reservedWidth);
+      if (target > 240) {
+        setIsAutoFit(false);
+        setManualWidths((prev) => {
+          const next = fitColumnsToContainerWidth(prev, specs, target);
+          saveColumnWidthsToStorage(storageKey, next);
+          return next;
+        });
+      }
     },
-    [storageKey, specs],
+    [storageKey, specs, enableAutoFit, containerRef, reservedWidth],
   );
 
   const totalColumnsWidth = useMemo(() => {
     return (Object.keys(specs) as K[]).reduce(
-      (sum, key) => sum + (widths[key] ?? specs[key].defaultWidth),
+      (sum, key) => sum + (effectiveWidths[key] ?? specs[key].defaultWidth),
       0,
     );
-  }, [widths, specs]);
+  }, [effectiveWidths, specs]);
 
   const isCustomized = useMemo(
-    () => hasCustomColumnWidths(widths, specs),
-    [widths, specs],
+    () => !isAutoFit && hasCustomColumnWidths(manualWidths, specs),
+    [isAutoFit, manualWidths, specs],
   );
 
   return {
-    widths,
+    widths: effectiveWidths,
     totalColumnsWidth,
+    containerWidth,
+    isAutoFit,
     isCustomized,
     setColumnWidth,
     nudgeColumnWidth,
+    stepAllColumns,
     toggleColumnAutoExpand,
     resetColumnWidth,
     resetAllWidths,

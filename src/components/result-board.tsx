@@ -1252,12 +1252,12 @@ export function ResultBoard() {
           );
         }
       }}
-      className="relative mx-auto w-full max-w-[1600px] px-3 sm:px-6 lg:px-8 pb-20"
+      className="relative mx-auto w-full max-w-[1680px] px-3 sm:px-6 lg:px-8 pb-20"
     >
       {boardDragOver && (
         <div
           onDragLeave={() => setBoardDragOver(false)}
-          className="fixed inset-4 z-50 flex flex-col items-center justify-center rounded-3xl border-2 border-dashed border-teal bg-slate-950/80 backdrop-blur-xs text-white pointer-events-none animate-in fade-in"
+          className="fixed inset-4 z-50 flex flex-col items-center justify-center rounded-3xl border-2 border-dashed border-teal bg-slate-950/85 backdrop-blur-sm text-white pointer-events-none animate-in fade-in"
         >
           <Unlock className="size-10 text-teal mb-3" />
           <p className="text-lg font-extrabold">
@@ -1269,277 +1269,309 @@ export function ResultBoard() {
           </p>
         </div>
       )}
-      <div className="mb-4 flex flex-wrap items-center justify-between gap-3 text-sm text-ink-muted">
-        <div>
-          <span className="font-medium text-ink">{result.company.nombre}</span>
-          <span className="mx-2 font-mono text-xs">{result.company.nit}</span>
-          <span className="text-line-strong">·</span>
-          <span className="ml-2">{dianName}</span>
-          <span className="mx-2 text-line-strong">·</span>
-          <span>{movName}</span>
-        </div>
-        <div className="no-print flex flex-wrap items-center gap-2">
-          {/* Conexión Web Service SOAP DIAN (.p12) + Buzón Correo (IMAP) + Carpeta Local */}
-          <button
-            type="button"
-            onClick={() =>
-              setConnectModalState({
-                row: selected ?? null,
-                initialTab: "soap_p12",
-                diagnosticMessage: null,
-              })
-            }
-            className={cn(
-              "inline-flex h-9 items-center gap-1.5 rounded-lg px-3 text-xs font-bold transition shadow-sm cursor-pointer",
-              savedCert
-                ? "border border-ok/40 bg-ok-bg text-ok hover:bg-ok hover:text-white"
-                : "bg-teal text-white hover:bg-teal-deep",
-            )}
-            title="Conectar Certificado Digital (.p12 / .pfx) al Web Service SOAP oficial de la DIAN (GetXmlByDocumentKey) sin Cloudflare ni extensiones"
-          >
-            <ShieldCheck className="size-3.5" />
-            <span>{savedCert ? "DIAN .p12 Activo" : "Conectar DIAN (.p12)"}</span>
-          </button>
 
-          <button
-            type="button"
-            disabled={syncingImapGlobal}
-            onClick={() => {
-              if (savedImap) {
-                void handleSyncImapMailbox(savedImap, selected ?? null);
-              } else {
+      {/* Cabecera Ejecutiva de Empresa + Centro de Acciones Organizado */}
+      <section className="executive-panel rounded-2xl p-4 sm:p-5 space-y-3.5">
+        {/* Fila 1: Identidad de la Empresa + Archivos + Re-auditar */}
+        <div className="flex flex-col xl:flex-row xl:items-center justify-between gap-3 pb-3.5 border-b border-line/70">
+          <div className="flex items-start sm:items-center gap-3 min-w-0">
+            <div className="flex size-10 shrink-0 items-center justify-center rounded-xl bg-linear-to-br from-teal-700 to-emerald-600 text-white font-display font-black text-sm shadow-sm">
+              {(result.company.nombre || "E").slice(0, 2).toUpperCase()}
+            </div>
+            <div className="min-w-0">
+              <div className="flex flex-wrap items-center gap-2">
+                <h1 className="font-display text-base sm:text-lg font-extrabold text-ink tracking-tight truncate">
+                  {result.company.nombre}
+                </h1>
+                <span className="inline-flex items-center rounded-md bg-bg-subtle border border-line px-2 py-0.5 font-mono text-[11px] font-bold text-ink-muted">
+                  NIT {result.company.nit}
+                </span>
+                {result.periodLabel ? (
+                  <span className="inline-flex items-center rounded-md bg-teal-soft/70 border border-teal/25 px-2 py-0.5 text-[11px] font-bold text-teal-deep dark:text-teal">
+                    {result.periodLabel}
+                  </span>
+                ) : null}
+              </div>
+              <div className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11.5px] text-ink-subtle">
+                <span className="truncate max-w-[280px] sm:max-w-[360px]" title={dianName}>
+                  <strong className="font-semibold text-ink-muted">DIAN:</strong> {dianName}
+                </span>
+                <span className="text-line-strong">·</span>
+                <span className="truncate max-w-[280px] sm:max-w-[360px]" title={movName}>
+                  <strong className="font-semibold text-ink-muted">Libros:</strong> {movName}
+                </span>
+              </div>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
+            <ReplaceBar />
+            <button
+              type="button"
+              onClick={reset}
+              className="no-print inline-flex h-8 items-center gap-1.5 rounded-lg border border-danger/30 bg-danger-bg px-2.5 text-xs font-bold text-danger hover:bg-danger hover:text-white transition shadow-2xs cursor-pointer"
+              title="Vaciar todos los datos de la conciliación y volver a cargar"
+            >
+              <Trash2 className="size-3.5" />
+              <span>Vaciar</span>
+            </button>
+          </div>
+        </div>
+
+        {/* Fila 2: Acciones Operativas Agrupadas */}
+        <div className="no-print flex flex-wrap items-center justify-between gap-2.5">
+          {/* Grupo 1: Conexión DIAN & Gestión PDF */}
+          <div className="flex flex-wrap items-center gap-1.5">
+            <button
+              type="button"
+              onClick={() =>
                 setConnectModalState({
                   row: selected ?? null,
-                  initialTab: "imap_mail",
+                  initialTab: "soap_p12",
                   diagnosticMessage: null,
-                });
+                })
               }
-            }}
-            className={cn(
-              "inline-flex h-9 items-center gap-1.5 rounded-lg border px-2.5 text-xs font-semibold transition cursor-pointer",
-              savedImap
-                ? "border-ok/40 bg-ok-bg text-ok"
-                : "border-line bg-bg-elevated text-ink hover:border-teal hover:text-teal",
-            )}
-            title="Sincronizar Buzón de Recepción de Facturas (Gmail, Outlook, Zoho o IMAP corporativo)"
-          >
-            {syncingImapGlobal ? (
-              <Loader2 className="size-3.5 animate-spin text-teal" />
-            ) : (
-              <Mail className="size-3.5 text-teal" />
-            )}
-            <span>{savedImap ? "Sincronizar Buzón" : "Buzón Correo"}</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => void handleConnectWatchFolder(Boolean(watchDirHandle))}
-            className={cn(
-              "inline-flex h-9 items-center gap-1.5 rounded-lg border px-2.5 text-xs font-semibold transition cursor-pointer",
-              watchDirHandle
-                ? "border-ok/40 bg-ok-bg text-ok"
-                : "border-line bg-bg-elevated text-ink hover:border-teal hover:text-teal",
-            )}
-            title="Conecta o reactiva tu carpeta local: desbloquea únicamente los PDFs que tienen contraseña y deja todos los demás archivos intactos"
-          >
-            {watchDirHandle ? <FolderSync className="size-3.5 text-ok" /> : <FolderOpen className="size-3.5 text-teal" />}
-            <span>
-              {watchDirHandle
-                ? `Carpeta: ${watchDirName}`
-                : rememberedDirHandle
-                ? `Activar "${rememberedDirHandle.name}"`
-                : "Carpeta Local"}
-            </span>
-          </button>
-
-          {unlockedList.length > 0 && (
-            <button
-              type="button"
-              onClick={() => {
-                const safeComp = (result.company.nombre || "DIAN").replace(/[^A-Za-z0-9]+/g, "_").slice(0, 18);
-                downloadUnlockedPdfsBundleZip(unlockedList, `Facturas_Sin_Clave_${safeComp}.zip`);
-                flash(`Descargando .ZIP con ${unlockedList.length} facturas PDF sin contraseña.`);
-              }}
-              className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 px-3 text-xs font-bold text-white transition shadow-sm cursor-pointer"
+              className={cn(
+                "inline-flex h-8 items-center gap-1.5 rounded-lg px-3 text-xs font-bold transition shadow-xs cursor-pointer",
+                savedCert
+                  ? "border border-ok/40 bg-ok-bg text-ok hover:bg-ok hover:text-white"
+                  : "bg-teal text-white hover:bg-teal-deep",
+              )}
+              title="Conectar Certificado Digital (.p12 / .pfx) al Web Service SOAP oficial de la DIAN (GetXmlByDocumentKey) sin Cloudflare ni extensiones"
             >
-              <PackageCheck className="size-3.5" />
-              <span>ZIP Sin Clave ({unlockedList.length})</span>
+              <ShieldCheck className="size-3.5" />
+              <span>{savedCert ? "DIAN .p12 Activo" : "Conectar DIAN (.p12)"}</span>
             </button>
-          )}
 
-          <button
-            type="button"
-            onClick={() => {
-              setDianUnlockerRow(selected ?? filtered.find((r) => Boolean(r.cufe)) ?? null);
-              setShowDianUnlockerModal(true);
-            }}
-            className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-line bg-bg-elevated px-2.5 text-xs font-medium text-ink hover:border-teal hover:text-teal transition cursor-pointer"
-            title="Soltar PDFs/ZIPs locales para quitarles la contraseña"
-          >
-            <Unlock className="size-3.5 text-teal" />
-            <span>Quitar Clave PDF</span>
-          </button>
-
-          {/* Botón Acta Formal */}
-          <button
-            type="button"
-            onClick={() => setShowActaModal(true)}
-            className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-teal/40 bg-teal/10 px-3 text-xs font-semibold text-teal hover:bg-teal hover:text-white transition shadow-sm cursor-pointer"
-            title="Generar Acta formal de conciliación con firmas de Contador y Revisor Fiscal"
-          >
-            <Award className="size-3.5" />
-            Acta Oficial
-          </button>
-
-          {/* Botón Informe Ejecutivo */}
-          <button
-            type="button"
-            onClick={() => setShowReportModal(true)}
-            className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-line bg-bg-elevated px-3 text-xs font-medium text-ink hover:border-line-strong transition cursor-pointer"
-          >
-            <FileCheck className="size-3.5 text-teal" />
-            Informe Ejecutivo
-          </button>
-
-          {/* Botón Simulador IVA & ReteFuente (Form. 300 y 350) */}
-          <button
-            type="button"
-            onClick={() => setShowTaxModal(true)}
-            className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-line bg-bg-elevated px-3 text-xs font-medium text-ink hover:border-line-strong transition cursor-pointer"
-            title="Simulador Tributario IVA (Form. 300), ReteFuente (Form. 350) y Control Art. 771-2 E.T."
-          >
-            <Calculator className="size-3.5 text-teal" />
-            IVA / ReteFuente
-          </button>
-
-          {/* Botón Auditoría Nómina Electrónica */}
-          <button
-            type="button"
-            onClick={() => setShowNominaModal(true)}
-            className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-line bg-bg-elevated px-3 text-xs font-medium text-ink hover:border-line-strong transition cursor-pointer"
-            title="Auditoría de Nómina Electrónica y Cargas Parafiscales"
-          >
-            <Users className="size-3.5 text-teal" />
-            Auditoría Nómina
-          </button>
-
-          {/* Botón Historial de Sesiones */}
-          <button
-            type="button"
-            onClick={() => setShowHistoryModal(true)}
-            className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-line bg-bg-elevated px-3 text-xs font-medium text-ink hover:border-line-strong transition"
-          >
-            <Building2 className="size-3.5 text-teal" />
-            Historial
-          </button>
-
-          <button
-            type="button"
-            onClick={() => window.print()}
-            className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-line bg-bg-elevated px-3 text-xs font-medium hover:border-line-strong"
-          >
-            <Printer className="size-3.5" />
-            Imprimir
-          </button>
-
-          <div className="inline-flex rounded-lg border border-line bg-bg-elevated p-0.5">
             <button
               type="button"
+              disabled={syncingImapGlobal}
               onClick={() => {
-                const fullUniverse = result.rows.filter((r) => r.estado !== "no_aplica");
-                exportAuditoriaXlsx(fullUniverse, result, tab, reviews);
-                flash("Descargando reporte completo en Excel con todas las hojas...");
+                if (savedImap) {
+                  void handleSyncImapMailbox(savedImap, selected ?? null);
+                } else {
+                  setConnectModalState({
+                    row: selected ?? null,
+                    initialTab: "imap_mail",
+                    diagnosticMessage: null,
+                  });
+                }
               }}
-              className="inline-flex h-8 items-center gap-1.5 rounded-md px-2.5 text-xs font-medium hover:bg-teal-soft/50 hover:text-teal"
-              title="Descargar libro de Excel completo con hojas de Conciliadas, Pendientes, Totalizadas, Solo Libros y Resumen"
+              className={cn(
+                "inline-flex h-8 items-center gap-1.5 rounded-lg border px-2.5 text-xs font-semibold transition cursor-pointer shadow-2xs",
+                savedImap
+                  ? "border-ok/40 bg-ok-bg text-ok"
+                  : "border-line bg-bg-surface text-ink hover:border-teal hover:text-teal",
+              )}
+              title="Sincronizar Buzón de Recepción de Facturas (Gmail, Outlook, Zoho o IMAP corporativo)"
             >
-              <FileSpreadsheet className="size-3.5 text-ok" />
-              Excel Completo (.xlsx)
+              {syncingImapGlobal ? (
+                <Loader2 className="size-3.5 animate-spin text-teal" />
+              ) : (
+                <Mail className="size-3.5 text-teal" />
+              )}
+              <span>{savedImap ? "Sincronizar Buzón" : "Buzón Correo"}</span>
             </button>
+
+            <button
+              type="button"
+              onClick={() => void handleConnectWatchFolder(Boolean(watchDirHandle))}
+              className={cn(
+                "inline-flex h-8 items-center gap-1.5 rounded-lg border px-2.5 text-xs font-semibold transition cursor-pointer shadow-2xs",
+                watchDirHandle
+                  ? "border-ok/40 bg-ok-bg text-ok"
+                  : "border-line bg-bg-surface text-ink hover:border-teal hover:text-teal",
+              )}
+              title="Conecta o reactiva tu carpeta local: desbloquea únicamente los PDFs que tienen contraseña y deja todos los demás archivos intactos"
+            >
+              {watchDirHandle ? <FolderSync className="size-3.5 text-ok" /> : <FolderOpen className="size-3.5 text-teal" />}
+              <span>
+                {watchDirHandle
+                  ? `Carpeta: ${watchDirName}`
+                  : rememberedDirHandle
+                  ? `Activar "${rememberedDirHandle.name}"`
+                  : "Carpeta Local"}
+              </span>
+            </button>
+
+            {unlockedList.length > 0 && (
+              <button
+                type="button"
+                onClick={() => {
+                  const safeComp = (result.company.nombre || "DIAN").replace(/[^A-Za-z0-9]+/g, "_").slice(0, 18);
+                  downloadUnlockedPdfsBundleZip(unlockedList, `Facturas_Sin_Clave_${safeComp}.zip`);
+                  flash(`Descargando .ZIP con ${unlockedList.length} facturas PDF sin contraseña.`);
+                }}
+                className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 px-2.5 text-xs font-bold text-white transition shadow-xs cursor-pointer"
+              >
+                <PackageCheck className="size-3.5" />
+                <span>ZIP Sin Clave ({unlockedList.length})</span>
+              </button>
+            )}
+
             <button
               type="button"
               onClick={() => {
-                const fullUniverse = result.rows.filter((r) => r.estado !== "no_aplica");
-                exportCsv(fullUniverse, result, tab);
-                flash("Descargando archivo CSV con todo el universo de auditoría...");
+                setDianUnlockerRow(selected ?? filtered.find((r) => Boolean(r.cufe)) ?? null);
+                setShowDianUnlockerModal(true);
               }}
-              className="inline-flex h-8 items-center gap-1 rounded-md border-l border-line px-2 text-xs font-medium text-ink-muted hover:bg-teal-soft/50 hover:text-teal"
-              title="Descargar datos en formato CSV plano de todo el universo"
+              className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-line bg-bg-surface px-2.5 text-xs font-semibold text-ink hover:border-teal hover:text-teal transition cursor-pointer shadow-2xs"
+              title="Soltar PDFs/ZIPs locales para quitarles la contraseña"
             >
-              <Download className="size-3" />
-              CSV Completo
+              <Unlock className="size-3.5 text-teal" />
+              <span>Quitar Clave PDF</span>
             </button>
           </div>
 
-          {/* Menú de Plantillas de Causación Contable para ERPs */}
-          <div className="relative inline-flex items-center rounded-lg border border-teal/40 bg-teal-soft/40 p-0.5 text-xs shadow-2xs">
-            <span className="inline-flex items-center px-2 py-1 font-bold text-teal-deep text-[11px]">
-              Causar en ERP:
-            </span>
+          {/* Grupo 2: Reportes & Auditoría Fiscal */}
+          <div className="flex flex-wrap items-center gap-1.5">
             <button
               type="button"
-              onClick={() => handleExportErp("siigo", "Siigo")}
-              className="inline-flex h-7 items-center gap-1 rounded-md px-2 text-[11px] font-semibold text-teal hover:bg-bg-surface hover:text-teal-deep transition shadow-2xs cursor-pointer"
-              title="Exportar archivo de causación masiva para Siigo Pyme (P / U)"
+              onClick={() => setShowActaModal(true)}
+              className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-teal/35 bg-teal-soft/50 px-2.5 text-xs font-bold text-teal-deep dark:text-teal hover:bg-teal hover:text-white transition shadow-2xs cursor-pointer"
+              title="Generar Acta formal de conciliación con firmas de Contador y Revisor Fiscal"
             >
-              Siigo
+              <Award className="size-3.5" />
+              <span>Acta Oficial</span>
             </button>
+
             <button
               type="button"
-              onClick={() => handleExportErp("world_office", "World Office")}
-              className="inline-flex h-7 items-center gap-1 rounded-md border-l border-teal/20 px-2 text-[11px] font-semibold text-teal hover:bg-bg-surface hover:text-teal-deep transition shadow-2xs cursor-pointer"
-              title="Exportar archivo de causación masiva para World Office (FC / NCC)"
+              onClick={() => setShowReportModal(true)}
+              className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-line bg-bg-surface px-2.5 text-xs font-semibold text-ink hover:border-teal/60 hover:text-teal transition cursor-pointer shadow-2xs"
             >
-              World Office
+              <FileCheck className="size-3.5 text-teal" />
+              <span>Informe</span>
             </button>
+
             <button
               type="button"
-              onClick={() => handleExportErp("helisa", "Helisa")}
-              className="inline-flex h-7 items-center gap-1 rounded-md border-l border-teal/20 px-2 text-[11px] font-semibold text-teal hover:bg-bg-surface hover:text-teal-deep transition shadow-2xs cursor-pointer"
-              title="Exportar archivo de causación masiva para Helisa (01 / 03)"
+              onClick={() => setShowTaxModal(true)}
+              className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-line bg-bg-surface px-2.5 text-xs font-semibold text-ink hover:border-teal/60 hover:text-teal transition cursor-pointer shadow-2xs"
+              title="Simulador Tributario IVA (Form. 300), ReteFuente (Form. 350) y Control Art. 771-2 E.T."
             >
-              Helisa
+              <Calculator className="size-3.5 text-teal" />
+              <span>IVA / ReteFuente</span>
             </button>
-            <select
-              defaultValue=""
-              onChange={(e) => {
-                const val = e.target.value as ExtraErpFormat | "";
-                if (!val) return;
-                const labels: Record<ExtraErpFormat, string> = {
-                  siigo_nube: "Siigo Nube",
-                  alegra: "Alegra",
-                  loggro: "Loggro",
-                  siesa: "Siesa / CGUno",
-                };
-                handleExportErp(val, labels[val]);
-                e.currentTarget.value = "";
-              }}
-              className="h-7 rounded-md border-l border-teal/20 bg-transparent px-1.5 text-[11px] font-semibold text-teal-deep outline-none hover:bg-bg-surface cursor-pointer"
-              title="Más plantillas de software contable (Siigo Nube, Alegra, Loggro, Siesa)"
+
+            <button
+              type="button"
+              onClick={() => setShowNominaModal(true)}
+              className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-line bg-bg-surface px-2.5 text-xs font-semibold text-ink hover:border-teal/60 hover:text-teal transition cursor-pointer shadow-2xs"
+              title="Auditoría de Nómina Electrónica y Cargas Parafiscales"
             >
-              <option value="">+ Más ERPs</option>
-              <option value="siigo_nube">Siigo Nube</option>
-              <option value="alegra">Alegra</option>
-              <option value="loggro">Loggro</option>
-              <option value="siesa">Siesa / CGUno</option>
-            </select>
+              <Users className="size-3.5 text-teal" />
+              <span>Nómina</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setShowHistoryModal(true)}
+              className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-line bg-bg-surface px-2.5 text-xs font-semibold text-ink hover:border-teal/60 hover:text-teal transition cursor-pointer shadow-2xs"
+            >
+              <Building2 className="size-3.5 text-teal" />
+              <span>Historial</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => window.print()}
+              className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-line bg-bg-surface px-2.5 text-xs font-semibold text-ink-muted hover:text-ink hover:border-line-strong transition cursor-pointer shadow-2xs"
+              title="Imprimir reporte actual"
+            >
+              <Printer className="size-3.5" />
+            </button>
           </div>
 
-          <button
-            type="button"
-            onClick={reset}
-            className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-danger/30 bg-danger-bg px-3 text-xs font-semibold text-danger hover:bg-danger hover:text-white transition shadow-2xs cursor-pointer"
-            title="Vaciar todos los datos de la conciliación y volver a cargar"
-          >
-            <Trash2 className="size-3.5" />
-            <span>Vaciar Datos</span>
-          </button>
+          {/* Grupo 3: Exportación & Plantillas ERP */}
+          <div className="flex flex-wrap items-center gap-1.5">
+            <div className="inline-flex rounded-lg border border-line bg-bg-surface p-0.5 shadow-2xs">
+              <button
+                type="button"
+                onClick={() => {
+                  const fullUniverse = result.rows.filter((r) => r.estado !== "no_aplica");
+                  exportAuditoriaXlsx(fullUniverse, result, tab, reviews);
+                  flash("Descargando reporte completo en Excel con todas las hojas...");
+                }}
+                className="inline-flex h-7 items-center gap-1.5 rounded-md px-2.5 text-xs font-bold text-ink hover:bg-ok-bg hover:text-ok transition cursor-pointer"
+                title="Descargar libro de Excel completo con hojas de Conciliadas, Pendientes, Totalizadas, Solo Libros y Resumen"
+              >
+                <FileSpreadsheet className="size-3.5 text-ok" />
+                <span>Excel (.xlsx)</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  const fullUniverse = result.rows.filter((r) => r.estado !== "no_aplica");
+                  exportCsv(fullUniverse, result, tab);
+                  flash("Descargando archivo CSV con todo el universo de auditoría...");
+                }}
+                className="inline-flex h-7 items-center gap-1 rounded-md border-l border-line px-2 text-xs font-semibold text-ink-muted hover:bg-teal-soft/50 hover:text-teal transition cursor-pointer"
+                title="Descargar datos en formato CSV plano de todo el universo"
+              >
+                <Download className="size-3" />
+                <span>CSV</span>
+              </button>
+            </div>
+
+            <div className="relative inline-flex items-center rounded-lg border border-teal/35 bg-teal-soft/35 p-0.5 text-xs shadow-2xs">
+              <span className="inline-flex items-center px-2 py-0.5 font-extrabold text-teal-deep dark:text-teal text-[11px]">
+                Causar:
+              </span>
+              <button
+                type="button"
+                onClick={() => handleExportErp("siigo", "Siigo")}
+                className="inline-flex h-7 items-center gap-1 rounded-md px-2 text-[11px] font-bold text-teal hover:bg-bg-surface hover:text-teal-deep transition cursor-pointer"
+                title="Exportar archivo de causación masiva para Siigo Pyme (P / U)"
+              >
+                Siigo
+              </button>
+              <button
+                type="button"
+                onClick={() => handleExportErp("world_office", "World Office")}
+                className="inline-flex h-7 items-center gap-1 rounded-md border-l border-teal/20 px-2 text-[11px] font-bold text-teal hover:bg-bg-surface hover:text-teal-deep transition cursor-pointer"
+                title="Exportar archivo de causación masiva para World Office (FC / NCC)"
+              >
+                W. Office
+              </button>
+              <button
+                type="button"
+                onClick={() => handleExportErp("helisa", "Helisa")}
+                className="inline-flex h-7 items-center gap-1 rounded-md border-l border-teal/20 px-2 text-[11px] font-bold text-teal hover:bg-bg-surface hover:text-teal-deep transition cursor-pointer"
+                title="Exportar archivo de causación masiva para Helisa (01 / 03)"
+              >
+                Helisa
+              </button>
+              <select
+                defaultValue=""
+                onChange={(e) => {
+                  const val = e.target.value as ExtraErpFormat | "";
+                  if (!val) return;
+                  const labels: Record<ExtraErpFormat, string> = {
+                    siigo_nube: "Siigo Nube",
+                    alegra: "Alegra",
+                    loggro: "Loggro",
+                    siesa: "Siesa / CGUno",
+                  };
+                  handleExportErp(val, labels[val]);
+                  e.currentTarget.value = "";
+                }}
+                className="h-7 rounded-md border-l border-teal/20 bg-transparent px-1.5 text-[11px] font-bold text-teal-deep dark:text-teal outline-none hover:bg-bg-surface cursor-pointer"
+                title="Más plantillas de software contable (Siigo Nube, Alegra, Loggro, Siesa)"
+              >
+                <option value="">+ ERPs</option>
+                <option value="siigo_nube">Siigo Nube</option>
+                <option value="alegra">Alegra</option>
+                <option value="loggro">Loggro</option>
+                <option value="siesa">Siesa / CGUno</option>
+              </select>
+            </div>
+          </div>
         </div>
-      </div>
+      </section>
 
-      <ReplaceBar />
       {error ? (
-        <p className="mt-3 rounded-md bg-danger-bg px-3 py-2 text-sm text-danger">{error}</p>
+        <p className="mt-3 rounded-xl border border-danger/30 bg-danger-bg px-4 py-2.5 text-sm font-medium text-danger">{error}</p>
       ) : null}
       {result.periodWarning ? (
         <div className="mt-3 flex items-start gap-2.5 rounded-xl border border-warn/40 bg-warn-bg px-4 py-3 text-sm text-warn">
@@ -1563,30 +1595,40 @@ export function ResultBoard() {
         <KpiRow result={result} currentTab={tab} onSelectTab={setTab} />
       </div>
 
-      <div className="mt-6 flex flex-col gap-3 no-print">
+      <div className="mt-5 executive-panel rounded-2xl p-3 sm:p-4 flex flex-col gap-3 no-print">
         {/* Pestañas de estado (scroll horizontal limpio en móvil, wrap en escritorio) */}
-        <div className="flex flex-nowrap sm:flex-wrap overflow-x-auto gap-1 rounded-xl border border-line bg-bg-elevated p-1 custom-scrollbar">
-          {TABS.map((t) => (
-            <button
-              key={t.id}
-              type="button"
-              onClick={() => setTab(t.id)}
-              className={cn(
-                "inline-flex h-9 shrink-0 items-center gap-1.5 rounded-lg px-2.5 text-xs sm:text-sm font-semibold sm:px-3 transition-colors",
-                tab === t.id ? "bg-teal text-white shadow-2xs" : "text-ink-muted hover:text-ink hover:bg-bg-subtle/50",
-              )}
-            >
-              {t.label}
-              <span
+        <div className="flex flex-nowrap sm:flex-wrap overflow-x-auto gap-1 rounded-xl border border-line/80 bg-bg-subtle/75 p-1 custom-scrollbar">
+          {TABS.map((t) => {
+            const c = counts[t.id] ?? 0;
+            const isAlertTab = (t.id === "duplicado" || t.id === "diferencia" || t.id === "cola") && c > 0;
+            return (
+              <button
+                key={t.id}
+                type="button"
+                onClick={() => setTab(t.id)}
                 className={cn(
-                  "rounded-full px-1.5 text-[11px] font-mono tabular-nums",
-                  tab === t.id ? "bg-white/20 text-white" : "bg-bg-subtle text-ink-subtle",
+                  "inline-flex h-8 shrink-0 items-center gap-1.5 rounded-lg px-2.5 text-xs font-bold sm:px-3 transition-all cursor-pointer",
+                  tab === t.id
+                    ? "bg-teal text-white shadow-xs"
+                    : "text-ink-muted hover:text-ink hover:bg-bg-surface/80",
                 )}
               >
-                {counts[t.id] ?? 0}
-              </span>
-            </button>
-          ))}
+                <span>{t.label}</span>
+                <span
+                  className={cn(
+                    "rounded-full px-1.5 py-0.2 text-[10.5px] font-mono font-bold tabular-nums",
+                    tab === t.id
+                      ? "bg-white/20 text-white"
+                      : isAlertTab
+                        ? "bg-danger/15 text-danger border border-danger/25"
+                        : "bg-bg-surface text-ink-subtle border border-line/70",
+                  )}
+                >
+                  {c}
+                </span>
+              </button>
+            );
+          })}
         </div>
 
         {/* Barra de Filtros y Búsqueda */}
@@ -2017,7 +2059,7 @@ export function ResultBoard() {
           )}
         </div>
       ) : (
-        <div className="mt-4 overflow-hidden rounded-xl border border-line bg-bg-elevated">
+        <div className="mt-4 overflow-hidden rounded-2xl executive-panel">
           {filtered.length === 0 ? (
             <Empty tab={tab} />
           ) : (

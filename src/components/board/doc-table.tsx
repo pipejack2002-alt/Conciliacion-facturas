@@ -1,5 +1,5 @@
 import { useMemo, useState, useEffect, useRef } from "react";
-import { ArrowUp, ArrowDown, AlertTriangle, Sparkles, Copy, ShieldCheck, Download, Loader2, MoveHorizontal } from "lucide-react";
+import { ArrowUp, ArrowDown, AlertTriangle, Sparkles, Copy, ShieldCheck, Download, Loader2, MoveHorizontal, Rows3 } from "lucide-react";
 import { BadgeEstado } from "../badge-estado";
 import { reviewOf, useConciliacion, type Review } from "@/lib/store";
 import { daysAgo, formatDate, formatMoneyExact } from "@/lib/format";
@@ -63,23 +63,33 @@ export function DocTable({
   // Selección múltiple para acciones masivas (Batch Actions)
   const [selectedBatchIds, setSelectedBatchIds] = useState<Set<string>>(new Set());
 
-  // Anchos dinámicos e interactivos por columna con persistencia local
+  // Densidad de filas (Cómoda vs Compacta)
+  const [denseRows, setDenseRows] = useState<boolean>(false);
+
+  // Anchos dinámicos e interactivos por columna con autoadaptación fluida (ResizeObserver) y persistencia local
   const scrollContainerRef = useRef<HTMLDivElement>(null);
+  const checkboxColWidth = compact ? 0 : 40;
   const {
     widths: colWidths,
     totalColumnsWidth,
+    containerWidth,
+    isAutoFit,
     isCustomized: hasCustomWidths,
     setColumnWidth,
     nudgeColumnWidth,
+    stepAllColumns,
     toggleColumnAutoExpand,
     resetColumnWidth,
     resetAllWidths,
     applyPreset,
     fitToContainer,
-  } = useColumnWidths(DOC_COLUMN_STORAGE_KEY, DOC_TABLE_COLUMNS);
+  } = useColumnWidths(DOC_COLUMN_STORAGE_KEY, DOC_TABLE_COLUMNS, {
+    containerRef: scrollContainerRef,
+    reservedWidth: checkboxColWidth,
+  });
 
-  const checkboxColWidth = compact ? 0 : 38;
   const totalTableWidth = totalColumnsWidth + checkboxColWidth;
+  const cellPadY = denseRows ? "py-1.5" : "py-2.5";
 
   function getResizeProps(col: DocColumnKey) {
     return {
@@ -153,36 +163,56 @@ export function DocTable({
   return (
     <div className="relative">
       {!compact && (
-        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line/70 bg-bg-subtle/35 px-3 py-1.5 text-[11px] text-ink-subtle">
-          <span className="inline-flex items-center gap-1.5">
-            <MoveHorizontal className="size-3.5 text-teal shrink-0" />
-            <span>
-              Arrastra los bordes <strong className="font-semibold text-ink">↔</strong> de cada encabezado (o doble clic) para ampliar o disminuir columnas
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line/80 bg-bg-subtle/45 px-3.5 py-2 text-[11px] text-ink-subtle">
+          <div className="flex items-center gap-2 min-w-0">
+            <span className="inline-flex items-center gap-1.5 font-medium">
+              <MoveHorizontal className="size-3.5 text-teal shrink-0" />
+              <span className="hidden md:inline">
+                Arrastra los bordes <strong className="font-bold text-ink">↔</strong> (o doble clic) para ampliar o achicar cada columna
+              </span>
+              <span className="md:hidden">
+                Arrastra bordes <strong className="font-bold text-ink">↔</strong> para ajustar columnas
+              </span>
             </span>
-          </span>
-          <ColumnsLayoutButton
-            specs={DOC_TABLE_COLUMNS}
-            widths={colWidths}
-            isCustomized={hasCustomWidths}
-            onStepColumn={nudgeColumnWidth}
-            onSetColumnWidth={setColumnWidth}
-            onToggleAutoExpand={toggleColumnAutoExpand}
-            onApplyPreset={applyPreset}
-            onFitToContainer={() => {
-              const containerW = scrollContainerRef.current?.clientWidth;
-              if (containerW && containerW > 320) {
-                fitToContainer(containerW - checkboxColWidth - 2);
-              }
-            }}
-            onResetAll={resetAllWidths}
-          />
+          </div>
+
+          <div className="flex items-center gap-1.5 flex-wrap">
+            <button
+              type="button"
+              onClick={() => setDenseRows((v) => !v)}
+              className={cn(
+                "inline-flex h-7 items-center gap-1 rounded-lg border px-2 text-[11px] font-bold transition cursor-pointer shadow-2xs",
+                denseRows
+                  ? "border-teal/50 bg-teal-soft/50 text-teal-deep dark:text-teal"
+                  : "border-line bg-bg-surface text-ink-muted hover:border-teal/50 hover:text-ink",
+              )}
+              title="Alternar densidad vertical de filas (Cómoda / Compacta)"
+            >
+              <Rows3 className="size-3 text-teal" />
+              <span>{denseRows ? "Compacta" : "Cómoda"}</span>
+            </button>
+
+            <ColumnsLayoutButton
+              specs={DOC_TABLE_COLUMNS}
+              widths={colWidths}
+              isAutoFit={isAutoFit}
+              isCustomized={hasCustomWidths}
+              onStepColumn={nudgeColumnWidth}
+              onStepAllColumns={stepAllColumns}
+              onSetColumnWidth={setColumnWidth}
+              onToggleAutoExpand={toggleColumnAutoExpand}
+              onApplyPreset={applyPreset}
+              onFitToContainer={() => fitToContainer()}
+              onResetAll={resetAllWidths}
+            />
+          </div>
         </div>
       )}
 
-      <div ref={scrollContainerRef} className="overflow-x-auto">
+      <div ref={scrollContainerRef} className="overflow-x-auto custom-scrollbar">
         <table
           className="text-left text-sm table-fixed border-collapse"
-          style={{ width: "100%", minWidth: `${totalTableWidth}px` }}
+          style={{ width: isAutoFit && containerWidth === 0 ? "100%" : `${totalTableWidth}px` }}
         >
           <colgroup>
             {!compact && <col style={{ width: `${checkboxColWidth}px` }} />}
@@ -193,13 +223,12 @@ export function DocTable({
             <col style={{ width: `${colWidths.fecha}px` }} />
             <col style={{ width: `${colWidths.dian}px` }} />
             <col style={{ width: `${colWidths.libros}px` }} />
-            <col />
           </colgroup>
           {!compact ? (
-            <thead className="sticky top-0 z-10 border-b border-line bg-bg-surface/95 backdrop-blur text-[11px] sm:text-xs uppercase tracking-wider text-ink-subtle shadow-xs">
+            <thead className="sticky top-0 z-10 border-b border-line bg-bg-subtle/70 backdrop-blur-md text-[11px] uppercase tracking-wider text-ink-subtle shadow-2xs">
               <tr>
                 {!compact && (
-                  <th className="w-[38px] px-2 py-2.5 text-center border-r border-line/40">
+                  <th className="w-[40px] px-2 py-2.5 text-center border-r border-line/50">
                     <input
                       type="checkbox"
                       checked={paginatedRows.length > 0 && paginatedRows.every((r) => selectedBatchIds.has(r.id))}
@@ -833,16 +862,16 @@ export function DocTable({
                 </div>
               )}
             />
-            <th className="p-0" aria-hidden="true" />
           </tr>
         </thead>
       ) : null}
-      <tbody>
+      <tbody className="divide-y divide-line/65">
         {paginatedRows.map((r) => {
           const dias = daysAgo(r.fecha);
           const done = reviewOf(reviews, r)?.done;
           const action = reviewOf(reviews, r)?.action;
           const insight = getTaxInsight(r);
+          const isSelected = selectedId === r.id;
 
           return (
             <tr
@@ -853,13 +882,21 @@ export function DocTable({
                 onSelect(r.id);
               }}
               className={cn(
-                "cursor-pointer border-b border-line/70 last:border-0 hover:bg-teal-soft/30 transition-all duration-150 select-text",
-                selectedId === r.id && "bg-teal-soft/70 ring-1 ring-inset ring-teal/30",
+                "cursor-pointer border-l-[3px] transition-colors duration-150 select-text",
+                isSelected
+                  ? "border-l-teal bg-teal-soft/55 ring-1 ring-inset ring-teal/30"
+                  : r.estado === "duplicado"
+                    ? "border-l-rose-500 bg-rose-50/35 dark:bg-rose-950/20 hover:bg-rose-50/70 dark:hover:bg-rose-950/35"
+                    : r.estado === "diferencia" || r.estado === "posible_typo"
+                      ? "border-l-amber-500 hover:bg-amber-50/40 dark:hover:bg-amber-950/20"
+                      : r.estado === "pendiente"
+                        ? "border-l-rose-400/70 hover:bg-teal-soft/25"
+                        : "border-l-transparent hover:bg-teal-soft/25",
                 done && "opacity-55",
               )}
             >
               {!compact && (
-                <td className="w-[38px] px-2 py-2 text-center align-top" onClick={(e) => e.stopPropagation()}>
+                <td className={cn("w-[40px] px-2 text-center align-top", cellPadY)} onClick={(e) => e.stopPropagation()}>
                   <input
                     type="checkbox"
                     checked={selectedBatchIds.has(r.id)}
@@ -873,7 +910,7 @@ export function DocTable({
                   />
                 </td>
               )}
-              <td className="px-2.5 py-2 overflow-hidden align-top">
+              <td className={cn("px-2.5 overflow-hidden align-top", cellPadY)}>
                 <div className="flex flex-col items-start gap-1 min-w-0">
                   <div className="flex items-center gap-1 flex-wrap max-w-full">
                     <BadgeEstado estado={r.estado} />
@@ -917,7 +954,7 @@ export function DocTable({
                   )}
                 </div>
               </td>
-              <td className="px-2.5 py-2 overflow-hidden align-top whitespace-nowrap">
+              <td className={cn("px-2.5 overflow-hidden align-top whitespace-nowrap", cellPadY)}>
                 <div className="flex items-center gap-1.5 min-w-0">
                   <HighlightedText
                     text={r.numero || "—"}
@@ -936,7 +973,7 @@ export function DocTable({
                   )}
                 </div>
               </td>
-              <td className="px-2.5 py-2 overflow-hidden align-top">
+              <td className={cn("px-2.5 overflow-hidden align-top", cellPadY)}>
                 <div className="flex items-start gap-2 min-w-0">
                   <div className="flex size-6 shrink-0 items-center justify-center rounded bg-teal-soft/80 text-[9px] font-bold text-teal shadow-2xs mt-0.5">
                     {getInitials(r.nombreContraparte)}
@@ -1006,7 +1043,7 @@ export function DocTable({
                   </div>
                 </div>
               </td>
-              <td className="px-2 py-2 overflow-hidden align-top">
+              <td className={cn("px-2 overflow-hidden align-top", cellPadY)}>
                 {r.cufe ? (() => {
                   const isDownloading = Boolean(downloadingIds?.has(r.id));
                   const isUnlockedReady = Boolean(unlockedCufes?.has(r.cufe.toLowerCase()));
@@ -1064,7 +1101,7 @@ export function DocTable({
                   <span className="text-ink-subtle text-xs">—</span>
                 )}
               </td>
-              <td className="px-2 py-2 overflow-hidden align-top whitespace-nowrap tabular-nums text-ink-muted text-xs">
+              <td className={cn("px-2 overflow-hidden align-top whitespace-nowrap tabular-nums text-ink-muted text-xs", cellPadY)}>
                 <div className="truncate">{formatDate(r.fecha)}</div>
                 {dias != null ? (
                   <div className={cn("text-[10px] font-medium truncate", dias > 30 ? "text-danger" : "text-ink-subtle")}>
@@ -1072,16 +1109,16 @@ export function DocTable({
                   </div>
                 ) : null}
               </td>
-              <td className="px-2.5 pr-3.5 py-2 overflow-hidden align-top whitespace-nowrap text-right tabular-nums">
-                <div className="font-semibold text-ink text-xs sm:text-sm truncate">{formatMoneyExact(r.totalDian)}</div>
+              <td className={cn("px-2.5 pr-3.5 overflow-hidden align-top whitespace-nowrap text-right tabular-nums", cellPadY)}>
+                <div className="font-bold text-ink text-xs sm:text-sm truncate">{formatMoneyExact(r.totalDian)}</div>
                 {r.iva ? (
                   <div className="text-[10px] text-ink-subtle truncate" title="IVA en DIAN">
                     IVA {formatMoneyExact(r.iva)}
                   </div>
                 ) : null}
               </td>
-              <td className="px-2.5 pr-3.5 py-2 overflow-hidden align-top whitespace-nowrap text-right tabular-nums">
-                <div className="font-semibold text-ink text-xs sm:text-sm truncate">
+              <td className={cn("px-2.5 pr-3.5 overflow-hidden align-top whitespace-nowrap text-right tabular-nums", cellPadY)}>
+                <div className="font-bold text-ink text-xs sm:text-sm truncate">
                   {r.hits.length ? formatMoneyExact(r.totalSiigo) : "—"}
                 </div>
                 {r.hits.length ? (
@@ -1103,7 +1140,6 @@ export function DocTable({
                   </div>
                 ) : null}
               </td>
-              <td className="p-0" aria-hidden="true" />
             </tr>
           );
         })}
@@ -1114,26 +1150,25 @@ export function DocTable({
         const totalLibrosVis = rows.reduce((s, r) => s + (r.hits.length || r.estado === "solo_siigo" ? r.totalSiigo : 0), 0);
         const difVis = totalDianVis - totalLibrosVis;
         return (
-          <tfoot className="border-t border-line bg-bg-subtle/60 text-xs font-medium text-ink-muted">
+          <tfoot className="border-t-2 border-line bg-bg-subtle/75 text-xs font-medium text-ink-muted">
             <tr>
-              <td colSpan={!compact ? 6 : 5} className="px-3 py-2.5 text-right">
-                <span className="font-semibold text-ink">Totales visibles ({rows.length} {rows.length === 1 ? "registro" : "registros"})</span>
+              <td colSpan={!compact ? 6 : 5} className="px-3.5 py-3 text-right">
+                <span className="font-bold text-ink uppercase tracking-wider text-[11px]">Totales visibles ({rows.length} {rows.length === 1 ? "registro" : "registros"})</span>
               </td>
-              <td className="px-2.5 pr-3.5 py-2.5 text-right font-mono whitespace-nowrap overflow-hidden">
-                <div className="font-bold text-ink truncate">{footer}</div>
+              <td className="px-2.5 pr-3.5 py-3 text-right font-mono whitespace-nowrap overflow-hidden">
+                <div className="font-extrabold text-ink truncate">{footer}</div>
                 {totalIvaVis > 0 && (
                   <div className="text-[10px] text-ink-subtle truncate">IVA {formatMoneyExact(totalIvaVis)}</div>
                 )}
               </td>
-              <td className="px-2.5 pr-3.5 py-2.5 text-right font-mono whitespace-nowrap overflow-hidden">
-                <div className="font-bold text-ink truncate">{totalLibrosVis > 0 ? formatMoneyExact(totalLibrosVis) : "—"}</div>
+              <td className="px-2.5 pr-3.5 py-3 text-right font-mono whitespace-nowrap overflow-hidden">
+                <div className="font-extrabold text-ink truncate">{totalLibrosVis > 0 ? formatMoneyExact(totalLibrosVis) : "—"}</div>
                 {totalLibrosVis > 0 && (
-                  <div className={cn("text-[10px] font-semibold truncate", difVis === 0 ? "text-ok" : "text-danger")}>
+                  <div className={cn("text-[10px] font-bold truncate", difVis === 0 ? "text-ok" : "text-danger")}>
                     {difVis === 0 ? "Cuadrado" : `Dif. ${formatMoneyExact(difVis)}`}
                   </div>
                 )}
               </td>
-              <td className="p-0" aria-hidden="true" />
             </tr>
           </tfoot>
         );
