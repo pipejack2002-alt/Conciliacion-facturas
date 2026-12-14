@@ -2262,4 +2262,597 @@ describe("Motor de Conciliación DIAN vs Libros (Multi-Empresa)", () => {
     assert.ok(getTaxInsight(rDiffReal), "Siempre debe entregar explicación en Sugerencia / Causa Tributaria");
     assert.strictEqual(res.totals.diferencias, 1);
   });
+
+  it("detecta dobles causaciones en reembolsos/legalizaciones con error de prefijo (caso real FERNAN RUBEN FORTICH HOYOS: FEPB-798/FEFB798 y FEPB-801/FEFB801)", async () => {
+    const { getTaxInsight } = await import("./tax-insights.ts");
+    const nitTlc = "901260460";
+    const nitFortich = "71672241";
+
+    const dianDocs: DianDoc[] = [
+      {
+        grupo: "Recibido",
+        tipo: "Factura electrónica",
+        prefijo: "FEPB",
+        folio: "801",
+        cufe: "b0ec06dd914b3b724ec59d4d5046c031f580640da1ea7e3bce547a0aa7f30244",
+        fechaEmision: "2026-11-05",
+        fechaRecepcion: "2026-11-05",
+        nitEmisor: nitFortich,
+        nombreEmisor: "FERNAN RUBEN FORTICH HOYOS",
+        nitReceptor: nitTlc,
+        nombreReceptor: "TECNICOS Y LOGISTICOS DEL CARIBE S.A.S",
+        estadoDian: "Aprobado",
+        formaPago: "1",
+        iva: 14630,
+        total: 91630,
+      },
+      {
+        grupo: "Recibido",
+        tipo: "Factura electrónica",
+        prefijo: "FEPB",
+        folio: "798",
+        cufe: "94a8e519085f7c695e308b8e85bd0f760e6c297024dadefb43111fa9fd55447e",
+        fechaEmision: "2026-11-05",
+        fechaRecepcion: "2026-11-05",
+        nitEmisor: nitFortich,
+        nombreEmisor: "FERNAN RUBEN FORTICH HOYOS",
+        nitReceptor: nitTlc,
+        nombreReceptor: "TECNICOS Y LOGISTICOS DEL CARIBE S.A.S",
+        estadoDian: "Aprobado",
+        formaPago: "1",
+        iva: 29260,
+        total: 183260,
+      },
+    ];
+
+    const movLines: MovLine[] = [
+      // Causación original FEPB-801 en P 004 00000000184
+      {
+        cuenta: "73550501",
+        cuentaNombre: "ALOJAMIENTO Y MANUTENCION",
+        comprobante: "P 004 00000000184 001",
+        fecha: "2026-11-05",
+        nit: nitFortich,
+        nombre: "FERNAN RUBEN FORTICH HOYOS",
+        descripcion: "FEPB801 SERV DE HOSPEDAJE",
+        cruce: "",
+        debito: 77000,
+        credito: 0,
+        observacion: "",
+      },
+      {
+        cuenta: "24080326",
+        cuentaNombre: "IVA DESCONTABLE R.COMUN SERVICIO 19%",
+        comprobante: "P 004 00000000184 002",
+        fecha: "2026-11-05",
+        nit: nitFortich,
+        nombre: "FERNAN RUBEN FORTICH HOYOS",
+        descripcion: "FEPB801 SERV DE HOSPEDAJE",
+        cruce: "",
+        debito: 14630,
+        credito: 0,
+        observacion: "",
+      },
+      {
+        cuenta: "22050501",
+        cuentaNombre: "PROVEEDORES NACIONALES",
+        comprobante: "P 004 00000000184 003",
+        fecha: "2026-11-05",
+        nit: nitFortich,
+        nombre: "FERNAN RUBEN FORTICH HOYOS",
+        descripcion: "FERNAN RUBEN FORTICH HOYOS",
+        cruce: "P-004-00000000801-001",
+        debito: 0,
+        credito: 91630,
+        observacion: "",
+      },
+      // Segunda causación DUPLICADA de FEPB-801 en reembolso de caja menor P 002 00000002976 con typo FEFB801
+      {
+        cuenta: "73550501",
+        cuentaNombre: "ALOJAMIENTO Y MANUTENCION",
+        comprobante: "P 002 00000002976 010",
+        fecha: "2026-11-30",
+        nit: nitFortich,
+        nombre: "FERNAN RUBEN FORTICH HOYOS",
+        descripcion: "CM790 FEFB801 REEMBOLSO CM",
+        cruce: "",
+        debito: 77000,
+        credito: 0,
+        observacion: "",
+      },
+      {
+        cuenta: "24080326",
+        cuentaNombre: "IVA DESCONTABLE R.COMUN SERVICIO 19%",
+        comprobante: "P 002 00000002976 011",
+        fecha: "2026-11-30",
+        nit: nitFortich,
+        nombre: "FERNAN RUBEN FORTICH HOYOS",
+        descripcion: "CM790 FEFB801 REEMBOLSO CM",
+        cruce: "",
+        debito: 14630,
+        credito: 0,
+        observacion: "",
+      },
+
+      // Causación original FEPB-798 en P 004 00000000189
+      {
+        cuenta: "73550501",
+        cuentaNombre: "ALOJAMIENTO Y MANUTENCION",
+        comprobante: "P 004 00000000189 001",
+        fecha: "2026-11-05",
+        nit: nitFortich,
+        nombre: "FERNAN RUBEN FORTICH HOYOS",
+        descripcion: "FEPB798 SERV DE HOSPEDAJE 3 Y4 NOV",
+        cruce: "",
+        debito: 154000,
+        credito: 0,
+        observacion: "",
+      },
+      {
+        cuenta: "24080326",
+        cuentaNombre: "IVA DESCONTABLE R.COMUN SERVICIO 19%",
+        comprobante: "P 004 00000000189 002",
+        fecha: "2026-11-05",
+        nit: nitFortich,
+        nombre: "FERNAN RUBEN FORTICH HOYOS",
+        descripcion: "FEPB798 SERV DE HOSPEDAJE 3 Y4 NOV",
+        cruce: "",
+        debito: 29260,
+        credito: 0,
+        observacion: "",
+      },
+      {
+        cuenta: "23652507",
+        cuentaNombre: "SERVICIOS HOTELES Y RESTAURANTES 3.5%",
+        comprobante: "P 004 00000000189 003",
+        fecha: "2026-11-05",
+        nit: nitFortich,
+        nombre: "FERNAN RUBEN FORTICH HOYOS",
+        descripcion: "FEPB798 SERV DE HOSPEDAJE 3 Y4 NOV",
+        cruce: "",
+        debito: 0,
+        credito: 5390,
+        observacion: "",
+      },
+      {
+        cuenta: "22050501",
+        cuentaNombre: "PROVEEDORES NACIONALES",
+        comprobante: "P 004 00000000189 004",
+        fecha: "2026-11-05",
+        nit: nitFortich,
+        nombre: "FERNAN RUBEN FORTICH HOYOS",
+        descripcion: "FERNAN RUBEN FORTICH HOYOS",
+        cruce: "P-004-00000000798-001",
+        debito: 0,
+        credito: 177870,
+        observacion: "",
+      },
+      // Segunda causación DUPLICADA de FEPB-798 en legalización de anticipo P 002 00000002957 con typo FEFB798 y retención asumida 53152002
+      {
+        cuenta: "73550501",
+        cuentaNombre: "ALOJAMIENTO Y MANUTENCION",
+        comprobante: "P 002 00000002957 002",
+        fecha: "2026-11-19",
+        nit: nitFortich,
+        nombre: "FERNAN RUBEN FORTICH HOYOS",
+        descripcion: "SERV DE HOSPEDAJE FEFB798 LEGALIZACION 20261119",
+        cruce: "",
+        debito: 154000,
+        credito: 0,
+        observacion: "",
+      },
+      {
+        cuenta: "24080326",
+        cuentaNombre: "IVA DESCONTABLE R.COMUN SERVICIO 19%",
+        comprobante: "P 002 00000002957 003",
+        fecha: "2026-11-19",
+        nit: nitFortich,
+        nombre: "FERNAN RUBEN FORTICH HOYOS",
+        descripcion: "SERV DE HOSPEDAJE FEFB798 LEGALIZACION 20261119",
+        cruce: "",
+        debito: 29260,
+        credito: 0,
+        observacion: "",
+      },
+      {
+        cuenta: "23652507",
+        cuentaNombre: "SERVICIOS HOTELES Y RESTAURANTES 3.5%",
+        comprobante: "P 002 00000002957 004",
+        fecha: "2026-11-19",
+        nit: nitFortich,
+        nombre: "FERNAN RUBEN FORTICH HOYOS",
+        descripcion: "SERV DE HOSPEDAJE FEFB798 LEGALIZACION 20261119",
+        cruce: "",
+        debito: 0,
+        credito: 5390,
+        observacion: "",
+      },
+      {
+        cuenta: "53152002",
+        cuentaNombre: "IMPUESTOS ASUMIDOS RETENCION EN LA FUENTE",
+        comprobante: "P 002 00000002957 005",
+        fecha: "2026-11-19",
+        nit: nitFortich,
+        nombre: "FERNAN RUBEN FORTICH HOYOS",
+        descripcion: "SERV DE HOSPEDAJE FEFB798 LEGALIZACION 20261119",
+        cruce: "",
+        debito: 5390,
+        credito: 0,
+        observacion: "",
+      },
+    ];
+
+    const res = conciliar(dianDocs, movLines, "NOV 2026");
+
+    assert.strictEqual(res.totals.duplicados, 2, "Debe detectar ambas facturas duplicadas de Fernan Fortich");
+    assert.strictEqual(res.totals.cola, 2, "Ambas facturas duplicadas deben entrar a la Cola de auditoría");
+
+    const r801 = res.rows.find((r) => r.numero === "FEPB-801")!;
+    assert.strictEqual(r801.estado, "duplicado");
+    assert.strictEqual(r801.totalSiigo, 183260);
+    assert.strictEqual(r801.diferencia, -91630);
+    assert.deepStrictEqual(r801.comprobantes, ["P 004 00000000184", "P 002 00000002976"]);
+    assert.ok(r801.alerta.includes("FEFB-801"));
+    assert.ok(r801.alerta.includes("IVA descontable duplicado"));
+    assert.strictEqual(getTaxInsight(r801)?.tipo, "posible_duplicado");
+
+    const r798 = res.rows.find((r) => r.numero === "FEPB-798")!;
+    assert.strictEqual(r798.estado, "duplicado");
+    assert.strictEqual(r798.totalSiigo, 366520);
+    assert.strictEqual(r798.diferencia, -183260);
+    assert.deepStrictEqual(r798.comprobantes, ["P 004 00000000189", "P 002 00000002957"]);
+    assert.ok(r798.alerta.includes("FEFB-798"));
+    assert.ok(r798.alerta.includes("IVA descontable duplicado"));
+    assert.strictEqual(getTaxInsight(r798)?.tipo, "posible_duplicado");
+  });
+
+  it("distingue reembolso de caja menor que cancela CxP 2205 (válido) vs reembolso que dobla gasto e IVA (duplicado), además de reversiones y duplicados sin número o bajo otro NIT", () => {
+    const nitEmpresa = "901260460";
+
+    const dianDocs: DianDoc[] = [
+      // 1. Reembolso legítimo (CM727 solo debita 2205 + 531520 sin doblar 7395) → DEBE ser conciliado
+      {
+        grupo: "Recibido",
+        tipo: "Factura electrónica",
+        prefijo: "EDS",
+        folio: "356945",
+        cufe: "CUFE-EDS-356945",
+        fechaEmision: "2026-11-05",
+        fechaRecepcion: "2026-11-05",
+        nitEmisor: "901075452",
+        nombreEmisor: "PAPIROS PARK 2 S.A.S.",
+        nitReceptor: nitEmpresa,
+        nombreReceptor: "TECNICOS Y LOGISTICOS DEL CARIBE S.A.S",
+        estadoDian: "Aprobado",
+        formaPago: "1",
+        iva: 0,
+        total: 100000,
+      },
+      // 2. Doble causación exacta en P-004 + P-002 REEMBOLSO CM (sin typo) + otra factura del mismo valor sin causar → DEBE marcar FE-100 como duplicado y FE-101 como pendiente
+      {
+        grupo: "Recibido",
+        tipo: "Factura electrónica",
+        prefijo: "FE",
+        folio: "100",
+        cufe: "CUFE-FE-100",
+        fechaEmision: "2026-11-06",
+        fechaRecepcion: "2026-11-06",
+        nitEmisor: "800555111",
+        nombreEmisor: "HOTEL DEL CARIBE SAS",
+        nitReceptor: nitEmpresa,
+        nombreReceptor: "TECNICOS Y LOGISTICOS DEL CARIBE S.A.S",
+        estadoDian: "Aprobado",
+        formaPago: "1",
+        iva: 19000,
+        total: 119000,
+      },
+      {
+        grupo: "Recibido",
+        tipo: "Factura electrónica",
+        prefijo: "FE",
+        folio: "101",
+        cufe: "CUFE-FE-101",
+        fechaEmision: "2026-11-07",
+        fechaRecepcion: "2026-11-07",
+        nitEmisor: "800555111",
+        nombreEmisor: "HOTEL DEL CARIBE SAS",
+        nitReceptor: nitEmpresa,
+        nombreReceptor: "TECNICOS Y LOGISTICOS DEL CARIBE S.A.S",
+        estadoDian: "Aprobado",
+        formaPago: "1",
+        iva: 19000,
+        total: 119000,
+      },
+      // 3. Doble causación con reversión contable en nota L → DEBE quedar conciliado (no falso duplicado)
+      {
+        grupo: "Recibido",
+        tipo: "Factura electrónica",
+        prefijo: "FV",
+        folio: "4500",
+        cufe: "CUFE-FV-4500",
+        fechaEmision: "2026-11-10",
+        fechaRecepcion: "2026-11-10",
+        nitEmisor: "900777666",
+        nombreEmisor: "FERRETERIA CENTRAL SAS",
+        nitReceptor: nitEmpresa,
+        nombreReceptor: "TECNICOS Y LOGISTICOS DEL CARIBE S.A.S",
+        estadoDian: "Aprobado",
+        iva: 38000,
+        total: 238000,
+      },
+      // 4. Doble causación donde el reembolso se contabilizó bajo el NIT de un empleado con el mismo prefijo+folio → DEBE detectar duplicado
+      {
+        grupo: "Recibido",
+        tipo: "Factura electrónica",
+        prefijo: "FEPB",
+        folio: "920",
+        cufe: "CUFE-FEPB-920",
+        fechaEmision: "2026-11-12",
+        fechaRecepcion: "2026-11-12",
+        nitEmisor: "900333222",
+        nombreEmisor: "RESTAURANTE COSTA SAS",
+        nitReceptor: nitEmpresa,
+        nombreReceptor: "TECNICOS Y LOGISTICOS DEL CARIBE S.A.S",
+        estadoDian: "Aprobado",
+        iva: 0,
+        total: 65000,
+      },
+    ];
+
+    const movLines: MovLine[] = [
+      // 1. PAPIROS PARK: causación en P 004 + cancelación de CxP 2205 en P 002 CM727
+      {
+        cuenta: "73953501",
+        cuentaNombre: "COMBUSTIBLE",
+        comprobante: "P 004 00000000180 001",
+        fecha: "2026-11-05",
+        nit: "901075452",
+        nombre: "PAPIROS PARK 2 S.A.S.",
+        descripcion: "EDS356945 COMBUSTIBLE",
+        cruce: "",
+        debito: 100000,
+        credito: 0,
+        observacion: "",
+      },
+      {
+        cuenta: "22050501",
+        cuentaNombre: "PROVEEDORES NACIONALES",
+        comprobante: "P 004 00000000180 002",
+        fecha: "2026-11-05",
+        nit: "901075452",
+        nombre: "PAPIROS PARK 2 S.A.S.",
+        descripcion: "EDS356945 COMBUSTIBLE",
+        cruce: "P-004-00000356945-001",
+        debito: 0,
+        credito: 99900,
+        observacion: "",
+      },
+      {
+        cuenta: "22050501",
+        cuentaNombre: "PROVEEDORES NACIONALES",
+        comprobante: "P 002 00000002948 001",
+        fecha: "2026-11-07",
+        nit: "901075452",
+        nombre: "PAPIROS PARK 2 S.A.S.",
+        descripcion: "CM727 EDS356945 REEMBOLSO CM",
+        cruce: "P-004-00000356945-001",
+        debito: 99900,
+        credito: 0,
+        observacion: "",
+      },
+      {
+        cuenta: "53152002",
+        cuentaNombre: "IMPUESTOS ASUMIDOS",
+        comprobante: "P 002 00000002948 002",
+        fecha: "2026-11-07",
+        nit: "901075452",
+        nombre: "PAPIROS PARK 2 S.A.S.",
+        descripcion: "CM727 EDS356945 REEMBOLSO CM",
+        cruce: "",
+        debito: 100,
+        credito: 0,
+        observacion: "",
+      },
+
+      // 2. HOTEL DEL CARIBE: FE-100 causada dos veces con mismo texto exacto (P 004 y P 002 REEMBOLSO CM)
+      {
+        cuenta: "73550501",
+        cuentaNombre: "ALOJAMIENTO",
+        comprobante: "P 004 00000000200 001",
+        fecha: "2026-11-06",
+        nit: "800555111",
+        nombre: "HOTEL DEL CARIBE SAS",
+        descripcion: "FE100 HOSPEDAJE",
+        cruce: "",
+        debito: 100000,
+        credito: 0,
+        observacion: "",
+      },
+      {
+        cuenta: "24080326",
+        cuentaNombre: "IVA DESCONTABLE",
+        comprobante: "P 004 00000000200 002",
+        fecha: "2026-11-06",
+        nit: "800555111",
+        nombre: "HOTEL DEL CARIBE SAS",
+        descripcion: "FE100 HOSPEDAJE",
+        cruce: "",
+        debito: 19000,
+        credito: 0,
+        observacion: "",
+      },
+      {
+        cuenta: "73550501",
+        cuentaNombre: "ALOJAMIENTO",
+        comprobante: "P 002 00000002990 001",
+        fecha: "2026-11-18",
+        nit: "800555111",
+        nombre: "HOTEL DEL CARIBE SAS",
+        descripcion: "CM800 FE100 REEMBOLSO CM",
+        cruce: "",
+        debito: 100000,
+        credito: 0,
+        observacion: "",
+      },
+      {
+        cuenta: "24080326",
+        cuentaNombre: "IVA DESCONTABLE",
+        comprobante: "P 002 00000002990 002",
+        fecha: "2026-11-18",
+        nit: "800555111",
+        nombre: "HOTEL DEL CARIBE SAS",
+        descripcion: "CM800 FE100 REEMBOLSO CM",
+        cruce: "",
+        debito: 19000,
+        credito: 0,
+        observacion: "",
+      },
+
+      // 3. FERRETERIA CENTRAL: FV-4500 causada 2 veces pero reversada en L 001 (neto = 1 causación)
+      {
+        cuenta: "73452001",
+        cuentaNombre: "REPUESTOS",
+        comprobante: "P 004 00000000210 001",
+        fecha: "2026-11-10",
+        nit: "900777666",
+        nombre: "FERRETERIA CENTRAL SAS",
+        descripcion: "FV4500 MATERIALES",
+        cruce: "",
+        debito: 200000,
+        credito: 0,
+        observacion: "",
+      },
+      {
+        cuenta: "24080326",
+        cuentaNombre: "IVA DESCONTABLE",
+        comprobante: "P 004 00000000210 002",
+        fecha: "2026-11-10",
+        nit: "900777666",
+        nombre: "FERRETERIA CENTRAL SAS",
+        descripcion: "FV4500 MATERIALES",
+        cruce: "",
+        debito: 38000,
+        credito: 0,
+        observacion: "",
+      },
+      {
+        cuenta: "73452001",
+        cuentaNombre: "REPUESTOS",
+        comprobante: "P 002 00000002991 001",
+        fecha: "2026-11-11",
+        nit: "900777666",
+        nombre: "FERRETERIA CENTRAL SAS",
+        descripcion: "FV4500 MATERIALES",
+        cruce: "",
+        debito: 200000,
+        credito: 0,
+        observacion: "",
+      },
+      {
+        cuenta: "24080326",
+        cuentaNombre: "IVA DESCONTABLE",
+        comprobante: "P 002 00000002991 002",
+        fecha: "2026-11-11",
+        nit: "900777666",
+        nombre: "FERRETERIA CENTRAL SAS",
+        descripcion: "FV4500 MATERIALES",
+        cruce: "",
+        debito: 38000,
+        credito: 0,
+        observacion: "",
+      },
+      {
+        cuenta: "73452001",
+        cuentaNombre: "REPUESTOS",
+        comprobante: "L 001 00000000050 001",
+        fecha: "2026-11-15",
+        nit: "900777666",
+        nombre: "FERRETERIA CENTRAL SAS",
+        descripcion: "REVERSION DOBLE FV4500",
+        cruce: "",
+        debito: 0,
+        credito: 200000,
+        observacion: "",
+      },
+      {
+        cuenta: "24080326",
+        cuentaNombre: "IVA DESCONTABLE",
+        comprobante: "L 001 00000000050 002",
+        fecha: "2026-11-15",
+        nit: "900777666",
+        nombre: "FERRETERIA CENTRAL SAS",
+        descripcion: "REVERSION DOBLE FV4500",
+        cruce: "",
+        debito: 0,
+        credito: 38000,
+        observacion: "",
+      },
+
+      // 4. RESTAURANTE COSTA: FEPB-920 causada bajo proveedor en P 004 y vuelta a causar bajo NIT empleado en P 002
+      {
+        cuenta: "73550501",
+        cuentaNombre: "ALOJAMIENTO Y MANUTENCION",
+        comprobante: "P 004 00000000220 001",
+        fecha: "2026-11-12",
+        nit: "900333222",
+        nombre: "RESTAURANTE COSTA SAS",
+        descripcion: "FEPB920 ALIMENTACION",
+        cruce: "",
+        debito: 65000,
+        credito: 0,
+        observacion: "",
+      },
+      {
+        cuenta: "73550501",
+        cuentaNombre: "ALOJAMIENTO Y MANUTENCION",
+        comprobante: "P 002 00000002995 001",
+        fecha: "2026-11-20",
+        nit: "1042436824",
+        nombre: "JOSE TRINIDAD CANTILLO OROZCO",
+        descripcion: "LEGALIZACION FEPB920 ALIMENTACION",
+        cruce: "",
+        debito: 65000,
+        credito: 0,
+        observacion: "",
+      },
+    ];
+
+    const res = conciliar(dianDocs, movLines, "NOV 2026");
+
+    const rEds = res.rows.find((r) => r.numero === "EDS-356945")!;
+    assert.strictEqual(
+      rEds.estado,
+      "conciliado",
+      "Reembolso CM727 que solo cancela CxP 2205 + retención asumida NO debe marcarse como duplicado",
+    );
+
+    const rFe100 = res.rows.find((r) => r.numero === "FE-100")!;
+    assert.strictEqual(
+      rFe100.estado,
+      "duplicado",
+      "FE-100 causada dos veces (P-004 + P-002 reembolso) DEBE ser duplicado aunque exista otra factura del mismo valor",
+    );
+    assert.strictEqual(rFe100.totalSiigo, 238000);
+    assert.strictEqual(rFe100.diferencia, -119000);
+
+    const rFe101 = res.rows.find((r) => r.numero === "FE-101")!;
+    assert.strictEqual(rFe101.estado, "pendiente");
+
+    const rFv4500 = res.rows.find((r) => r.numero === "FV-4500")!;
+    assert.strictEqual(
+      rFv4500.estado,
+      "conciliado",
+      "Una doble causación ya reversada con nota L en cuentas de gasto/IVA no debe seguir marcada como duplicada",
+    );
+
+    const rFepb920 = res.rows.find((r) => r.numero === "FEPB-920")!;
+    assert.strictEqual(
+      rFepb920.estado,
+      "duplicado",
+      "Debe detectar doble causación cuando el reembolso se digitó bajo el NIT de un empleado con el mismo prefijo+folio y valor",
+    );
+    assert.strictEqual(rFepb920.totalSiigo, 130000);
+    assert.ok(rFepb920.alerta.includes("JOSE TRINIDAD CANTILLO OROZCO"));
+    assert.strictEqual(res.totals.duplicados, 2);
+  });
 });

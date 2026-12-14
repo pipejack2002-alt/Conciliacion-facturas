@@ -346,6 +346,24 @@ export function getTaxInsight(row: ConciliacionRow): TaxInsight | null {
     return null;
   }
 
+  // E2. Facturas con doble causación confirmada en libros
+  if (row.estado === "duplicado") {
+    const compCount = Math.max(2, row.comprobantes?.length || 2);
+    const excessInBooks = Math.max(0, Math.round((row.totalSiigo - row.totalDian) * 100) / 100);
+    return {
+      tipo: "posible_duplicado",
+      etiqueta:
+        excessInBooks > 0
+          ? `Doble causación (+${formatMoney(excessInBooks)})`
+          : `Causada ${compCount} veces`,
+      detalle:
+        row.alerta ||
+        `Factura registrada ${compCount} veces en libros (${(row.comprobantes || []).join(", ")}). Reversa el asiento duplicado para evitar sobrecosto e IVA descontable improcedente ante la DIAN.`,
+      probabilidad: "alta",
+      montoEnRiesgo: excessInBooks > 0 ? excessInBooks : row.totalDian,
+    };
+  }
+
   if (row.estado !== "diferencia" && row.estado !== "totalizado") {
     return null;
   }

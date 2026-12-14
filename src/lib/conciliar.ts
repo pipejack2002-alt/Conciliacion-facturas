@@ -776,86 +776,667 @@ function isDocumentoSoporte(doc: DianDoc): boolean {
   return isSoporte(doc.tipo) || (doc.prefijo || "").toUpperCase().startsWith("DS");
 }
 
-function countDuplicateComps(
+type VoucherCausationStats = {
+  base: string;
+  lines: IndexedLine[];
+  hasCoreCausation: boolean;
+  isReversal: boolean;
+  isPayableCreationOnly: boolean;
+  operationalAmount: number;
+  assumedTaxAmount: number;
+  netCoreExpDebit: number;
+  netIvaDebit: number;
+  netExpIva: number;
+};
+
+function isPaymentOrTreasuryBase(base: string): boolean {
+  const letter = compLetter(base);
+  return (
+    letter === "G" ||
+    letter === "R" ||
+    /^(G|R|CE|RC|EGR|REC|PAG)[\s\-_]/i.test(base)
+  );
+}
+
+function analyzeVoucherCausation(
+  base: string,
+  lines: IndexedLine[],
+  doc: DianDoc,
+  isSale: boolean,
+): VoucherCausationStats {
+  const dianTotal = doc.total || 0;
+  let coreExpDeb = 0;
+  let coreExpCre = 0;
+  let ivaDeb = 0;
+  let ivaCre = 0;
+  let revCre = 0;
+  let revDeb = 0;
+  let payableCre = 0;
+  let payableDeb = 0;
+  let hasAnyCoreAcc = false;
+
+  for (const h of lines) {
+    const cta = (h.cuenta || "").trim();
+    if (isSale) {
+      if (/^4/.test(cta)) {
+        hasAnyCoreAcc = true;
+        revCre = round2(revCre + h.credito);
+        revDeb = round2(revDeb + h.debito);
+      }
+      if (/^2408/.test(cta)) {
+        ivaCre = round2(ivaCre + h.credito);
+        ivaDeb = round2(ivaDeb + h.debito);
+      }
+    } else {
+      if (/^(5(?!315)|6|7|14|15|17)/.test(cta)) {
+        hasAnyCoreAcc = true;
+        if (h.debito > 0 && !isExplicitAssumedTaxLine(h)) {
+          coreExpDeb = round2(coreExpDeb + h.debito);
+        }
+        if (h.credito > 0) {
+          coreExpCre = round2(coreExpCre + h.credito);
+        }
+      } else if (/^2408/.test(cta)) {
+        hasAnyCoreAcc = true;
+        ivaDeb = round2(ivaDeb + h.debito);
+        ivaCre = round2(ivaCre + h.credito);
+      } else if (/^(2205|2335)/.test(cta)) {
+        payableCre = round2(payableCre + h.credito);
+        payableDeb = round2(payableDeb + h.debito);
+      }
+    }
+  }
+
+  const netCoreExpDebit = round2(coreExpDeb - coreExpCre);
+  const netIvaDebit = isSale ? round2(ivaCre - ivaDeb) : round2(ivaDeb - ivaCre);
+  const netExpIva = isSale
+    ? round2(revCre - revDeb + (ivaCre - ivaDeb))
+    : round2(netCoreExpDebit + netIvaDebit);
+
+  const hasCoreCausation = isSale
+    ? revCre - revDeb > 1
+    : netExpIva > 1 && (netCoreExpDebit > 1 || netIvaDebit > 1);
+  const isReversal = isSale
+    ? hasAnyCoreAcc && revCre - revDeb < -1
+    : hasAnyCoreAcc && netExpIva < -1;
+  const isPayableCreationOnly =
+    !isSale && !hasAnyCoreAcc && payableCre - payableDeb > 1;
+
+  const bookEval = evaluateBookAmount(lines, dianTotal);
+  let operationalAmount = bookEval.amount;
+  if (hasCoreCausation && netExpIva > 0) {
+    if (
+      operationalAmount <= 0 ||
+      Math.abs(netExpIva - dianTotal) <= Math.abs(operationalAmount - dianTotal)
+    ) {
+      operationalAmount = netExpIva;
+    }
+  } else if (isPayableCreationOnly && operationalAmount <= 0) {
+    operationalAmount = round2(payableCre - payableDeb);
+  }
+
+  return {
+    base,
+    lines,
+    hasCoreCausation,
+    isReversal,
+    isPayableCreationOnly,
+    operationalAmount: round2(operationalAmount),
+    assumedTaxAmount: bookEval.assumedTaxAmount,
+    netCoreExpDebit,
+    netIvaDebit,
+    netExpIva,
+  };
+}
+
+const NON_INVOICE_PREFIX_STOP = new Set([
+  "CM", "ANT", "OC", "CE", "RC", "OP", "CC", "REQ", "OT", "NC", "ND",
+  "DEL", "NOV", "OCT", "DIC", "ENE", "FEB", "MAR", "ABR", "MAY", "JUN",
+  "JUL", "AGO", "SEP", "DIA", "MES", "ANO", "POR", "CON", "PARA", "SERV",
+  "PAGO", "CAJA", "REEM", "LEG", "VAL", "NIT", "CTA", "REF", "NUM",
+]);
+
+function isDateToken8(s: string): boolean {
+  return /^20\d{2}(0[1-9]|1[0-2])(0[1-9]|[12]\d|3[01])$/.test(s);
+}
+
+function extractCandidateDocPairs(
+  text: string,
+  targetFolio: string,
+): { pref: string; folio: string; raw: string }[] {
+  const up = text.toUpperCase();
+  const out: { pref: string; folio: string; raw: string }[] = [];
+  const seen = new Set<string>();
+  const pushPair = (pref: string, folioRaw: string, raw: string) => {
+    const f = stripZeros(folioRaw);
+    if (!f || f === "0" || f.length < 2 || isDateToken8(folioRaw)) return;
+    const p = compact(pref);
+    if (p && NON_INVOICE_PREFIX_STOP.has(p)) return;
+    const k = `${p}|${f}`;
+    if (seen.has(k)) return;
+    seen.add(k);
+    out.push({ pref: p, folio: f, raw });
+  };
+
+  // 1. Prefijo alfanumérico + separador explícito + folio (ej. FEFB-798, SR2-20760, FE-801)
+  for (const m of up.matchAll(/\b([A-Z0-9]{1,6})[-_.]+0*(\d{2,12})\b/g)) {
+    if (/^\d+$/.test(m[1]) && m[1].length >= 4) continue; // fechas 2026-11-19
+    pushPair(m[1], m[2], m[0]);
+  }
+  // 2. Prefijo de letras pegado al folio (ej. FEFB798, FEFB801, FEPB798, FV6115)
+  for (const m of up.matchAll(/\b([A-Z]{1,6})0*(\d{2,12})\b/g)) {
+    pushPair(m[1], m[2], m[0]);
+  }
+  // 3. Prefijo corto de letras + espacio + folio (ej. FEFB 798, FAC 798, FACTURA 798)
+  for (const m of up.matchAll(/\b([A-Z]{1,7})\s+0*(\d{2,12})\b/g)) {
+    const pref = m[1];
+    if (/^(FACT|FACTURA|FRA|FV|FE|FC|FAC|DOC)$/.test(pref)) {
+      pushPair(pref === "FACTURA" || pref === "DOC" ? "" : pref, m[2], m[0]);
+    } else if (pref.length <= 5 && !NON_INVOICE_PREFIX_STOP.has(pref)) {
+      pushPair(pref, m[2], m[0]);
+    }
+  }
+  // 4. Tokens pegados terminados en el folio objetivo con prefijo alfanumérico (ej. PJ3199875, SR320760)
+  if (targetFolio && targetFolio.length >= 3) {
+    const tokens = up.match(/\b[A-Z0-9]{3,20}\b/g) || [];
+    for (const tok of tokens) {
+      if (isDateToken8(tok)) continue;
+      if (tok.endsWith(targetFolio) && tok.length > targetFolio.length) {
+        const candPref = tok.slice(0, tok.length - targetFolio.length).replace(/0+$/, "");
+        if (candPref && /[A-Z]/.test(candPref) && !NON_INVOICE_PREFIX_STOP.has(candPref)) {
+          pushPair(candPref, targetFolio, tok);
+        }
+      }
+    }
+  }
+
+  return out;
+}
+
+type DuplicateDiscoveryResult = {
+  extraLines: IndexedLine[];
+  typoNotes: { base: string; token: string; crossNit?: string }[];
+  unnumberedNotes: { base: string }[];
+};
+
+/**
+ * Busca causaciones duplicadas adicionales en otros comprobantes del mismo tercero (o bajo otro NIT con
+ * prefijo+folio exacto) cuando la factura ya tuvo match exacto, cubriendo:
+ * - Errores de digitación en el prefijo o folio del segundo asiento (ej. FEPB798 en P-004 vs FEFB798 en P-002 legalización/reembolso)
+ * - Duplicados sin número de factura en descripción pero con idéntico NIT + base + IVA cuando los comprobantes de gasto superan las facturas DIAN
+ * - Reembolsos contabilizados bajo NIT de empleado que repiten exactamente el prefijo+folio y valor de una factura ya causada
+ *
+ * Nunca marca como duplicado un pago/egreso (G/11xx), un reembolso que solo cancela CxP (2205 débito + 5315 asumida),
+ * ni un cruce de anticipo (1330) porque exige causación positiva independiente de costo/gasto/activo/IVA.
+ */
+function findDuplicateCausationHits(
+  doc: DianDoc,
+  indexed: IndexedLine[],
+  grupo: string,
+  cpNit: string,
+  primaryLines: IndexedLine[],
+  takenExactByNit: Map<string, Set<string>>,
+  takenFoliosByNit: Map<string, Set<string>>,
+  dianDocCountForCp: number,
+): DuplicateDiscoveryResult {
+  const empty: DuplicateDiscoveryResult = { extraLines: [], typoNotes: [], unnumberedNotes: [] };
+  if (
+    isNoise(doc) ||
+    isCreditNote(doc.tipo) ||
+    isDocumentoSoporte(doc) ||
+    isIssuedSale(doc, grupo) ||
+    grupo !== "Recibido" ||
+    !(doc.total > 0) ||
+    !primaryLines.length
+  ) {
+    return empty;
+  }
+
+  const cpNitK = nitKey(cpNit);
+  if (!cpNitK) return empty;
+
+  const p = compact(doc.prefijo);
+  const f = stripZeros(doc.folio);
+  const want = p && f !== "0" ? p + f : "";
+  const dianTotal = doc.total || 0;
+  const dianIva = doc.iva || 0;
+  const dianBase = dianIva > 0 ? round2(dianTotal - dianIva) : dianTotal;
+
+  // Verificar que los hits primarios efectivamente contienen al menos una causación real
+  const primaryByBase = new Map<string, IndexedLine[]>();
+  for (const h of primaryLines) {
+    if (!h.base || isPaymentOrTreasuryBase(h.base)) continue;
+    const arr = primaryByBase.get(h.base) || [];
+    arr.push(h);
+    primaryByBase.set(h.base, arr);
+  }
+  const hasPrimaryCausation = [...primaryByBase.entries()].some(([base, lines]) => {
+    const st = analyzeVoucherCausation(base, lines, doc, false);
+    return st.hasCoreCausation || st.isPayableCreationOnly;
+  });
+  if (!hasPrimaryCausation) return empty;
+
+  const matchedBases = new Set(primaryLines.map((l) => l.base).filter(Boolean));
+  const nitExactSet = takenExactByNit.get(cpNitK) || new Set<string>();
+  const nitFolioSet = takenFoliosByNit.get(cpNitK) || new Set<string>();
+
+  const buildClustersForBase = (baseLines: IndexedLine[]): IndexedLine[][] => {
+    const byDesc = new Map<string, IndexedLine[]>();
+    const genericLines: IndexedLine[] = [];
+
+    for (const l of baseLines) {
+      const descNorm = (l.descripcion || "").trim().toUpperCase();
+      const isGenericName = !descNorm || (l.nombre && compact(descNorm) === compact(l.nombre));
+      if (isGenericName) {
+        genericLines.push(l);
+      } else {
+        const arr = byDesc.get(descNorm) || [];
+        arr.push(l);
+        byDesc.set(descNorm, arr);
+      }
+    }
+
+    if (byDesc.size <= 1) {
+      return [baseLines];
+    }
+
+    // Fusionar descripciones distintas que compartan exactamente el mismo token de documento (ej. "FEFB798 SERV" y "FEFB798 IVA")
+    const mergedByToken = new Map<string, IndexedLine[]>();
+    const untokenized: IndexedLine[][] = [];
+    for (const [descNorm, lines] of byDesc.entries()) {
+      const pairs = extractCandidateDocPairs(
+        `${descNorm} ${lines.map((x) => `${x.cruce} ${x.referencia || ""}`).join(" ")}`,
+        f,
+      );
+      if (pairs.length === 1) {
+        const tokKey = `${pairs[0].pref}|${pairs[0].folio}`;
+        const existing = mergedByToken.get(tokKey) || [];
+        mergedByToken.set(tokKey, existing.concat(lines));
+      } else {
+        untokenized.push(lines);
+      }
+    }
+
+    const clusters = [...mergedByToken.values(), ...untokenized];
+    if (clusters.length === 1) {
+      return [clusters[0].concat(genericLines)];
+    }
+    return clusters;
+  };
+
+  // Agrupar líneas del mismo NIT en otros comprobantes (excluyendo tesorería/pagos/recaudos)
+  const sameNitByBase = new Map<string, IndexedLine[]>();
+  for (const l of indexed) {
+    if (!l.base || matchedBases.has(l.base)) continue;
+    if (!l.nitK || !(l.nitK === cpNitK || l.nitK.startsWith(cpNitK) || cpNitK.startsWith(l.nitK))) continue;
+    if (
+      l.kind === "pago" ||
+      l.kind === "recaudo" ||
+      isPaymentOrTreasuryBase(l.base) ||
+      /^11/.test((l.cuenta || "").trim())
+    ) {
+      continue;
+    }
+    const arr = sameNitByBase.get(l.base) || [];
+    arr.push(l);
+    sameNitByBase.set(l.base, arr);
+  }
+
+  // Contar todos los clusters de causación de gasto del mismo NIT con idéntico valor (incluyendo los primarios)
+  // para la salvaguarda de duplicados sin número de factura (Señal 2).
+  let totalSameAmountExpenseClusters = 0;
+  for (const [base, lines] of primaryByBase.entries()) {
+    const st = analyzeVoucherCausation(base, lines, doc, false);
+    if (
+      st.hasCoreCausation &&
+      (Math.abs(st.operationalAmount - dianTotal) <= 50 || Math.abs(st.netExpIva - dianTotal) <= 50) &&
+      (dianIva <= 0 || Math.abs(st.netIvaDebit - dianIva) <= 50)
+    ) {
+      totalSameAmountExpenseClusters++;
+    }
+  }
+
+  type EvaluatedCluster = {
+    base: string;
+    lines: IndexedLine[];
+    stats: VoucherCausationStats;
+    rawText: string;
+    pairs: { pref: string; folio: string; raw: string }[];
+    exactAmt: boolean;
+    closeAmt: boolean;
+    baseOnlyAmt: boolean;
+    ivaMatch: boolean;
+    referencesOtherDianDoc: boolean;
+  };
+
+  const evaluatedClusters: EvaluatedCluster[] = [];
+  for (const [base, baseLines] of sameNitByBase.entries()) {
+    const clusters = buildClustersForBase(baseLines);
+    for (const clusterLines of clusters) {
+      const stats = analyzeVoucherCausation(base, clusterLines, doc, false);
+      if (!stats.hasCoreCausation) continue;
+
+      const rawText = clusterLines
+        .map((l) => `${l.descripcion} ${l.cruce} ${l.referencia || ""} ${l.observacion}`)
+        .join(" ")
+        .toUpperCase();
+      const pairs = extractCandidateDocPairs(rawText, f);
+
+      const exactAmt =
+        Math.abs(stats.operationalAmount - dianTotal) <= 50 ||
+        Math.abs(stats.netExpIva - dianTotal) <= 50;
+      const closeAmt =
+        closeAmount(stats.operationalAmount, dianTotal) ||
+        closeAmount(stats.netExpIva, dianTotal);
+      const baseOnlyAmt =
+        dianIva > 0 &&
+        (Math.abs(stats.operationalAmount - dianBase) <= 50 ||
+          Math.abs(stats.netCoreExpDebit - dianBase) <= 50);
+      const ivaMatch = dianIva <= 0 || Math.abs(stats.netIvaDebit - dianIva) <= 50;
+
+      if (exactAmt && ivaMatch) {
+        totalSameAmountExpenseClusters++;
+      }
+
+      const referencesOtherDianDoc = pairs.some((pair) => {
+        const key = pair.pref + pair.folio;
+        if (want && key === want) return false;
+        if (pair.folio === f && f.length >= 3) return false;
+        if (nitExactSet.has(key)) return true;
+        if (pair.folio.length >= 3 && nitFolioSet.has(pair.folio) && pair.folio !== f) return true;
+        return false;
+      });
+
+      evaluatedClusters.push({
+        base,
+        lines: clusterLines,
+        stats,
+        rawText,
+        pairs,
+        exactAmt,
+        closeAmt,
+        baseOnlyAmt,
+        ivaMatch,
+        referencesOtherDianDoc,
+      });
+    }
+  }
+
+  const extraLines: IndexedLine[] = [];
+  const typoNotes: { base: string; token: string; crossNit?: string }[] = [];
+  const unnumberedNotes: { base: string }[] = [];
+  const addedBases = new Set<string>();
+
+  for (const cand of evaluatedClusters) {
+    if (cand.referencesOtherDianDoc) continue;
+
+    // Señal 1a: Folio exacto (f.length >= 3) con error/variante en el prefijo (ej. FEPB-798 vs FEFB798, FEPB-801 vs FEFB801)
+    let matchedToken = "";
+    if (f.length >= 3 && (cand.closeAmt || cand.baseOnlyAmt)) {
+      for (const pair of cand.pairs) {
+        if (pair.folio !== f) continue;
+        const candKey = pair.pref + pair.folio;
+        if (pair.pref && nitExactSet.has(candKey) && candKey !== want) continue;
+        const distP = p ? levenshtein(p, pair.pref) : 99;
+        const isCommonPref = /^(FE|FV|FAC|FACT|FRA|FVE|FP|COM|FCP|FACV)$/i.test(pair.pref);
+        const isPrefSimilar =
+          (p &&
+            (distP <= 1 ||
+              isTransposition(p, pair.pref) ||
+              (pair.pref.length >= 2 && (p.includes(pair.pref) || pair.pref.includes(p))))) ||
+          pair.pref === "" ||
+          isCommonPref;
+        if (isPrefSimilar) {
+          matchedToken = pair.pref ? `${pair.pref}-${f}` : `factura ${f}`;
+          break;
+        }
+      }
+    }
+
+    // Señal 1b: Prefijo exacto (p.length >= 2) con typo/transposición de 1 dígito en folio + valor e IVA idénticos
+    if (!matchedToken && p.length >= 2 && f.length >= 3 && cand.exactAmt && cand.ivaMatch) {
+      for (const pair of cand.pairs) {
+        if (pair.pref !== p || pair.folio === f || pair.folio.length < 3) continue;
+        const candKey = pair.pref + pair.folio;
+        if (nitExactSet.has(candKey) || nitFolioSet.has(pair.folio)) continue;
+        const distF = levenshtein(f, pair.folio);
+        const maxDist = Math.max(f.length, pair.folio.length) >= 6 ? 2 : 1;
+        if ((distF >= 1 && distF <= maxDist) || isTransposition(f, pair.folio)) {
+          matchedToken = `${pair.pref}-${pair.folio}`;
+          break;
+        }
+      }
+    }
+
+    if (matchedToken) {
+      extraLines.push(...cand.lines);
+      typoNotes.push({ base: cand.base, token: matchedToken });
+      addedBases.add(cand.base);
+      continue;
+    }
+
+    // Señal 2: Causación duplicada sin número de factura en descripción, mismo NIT + mismo valor + mismo IVA,
+    // cuando existen más comprobantes de gasto por ese valor que documentos DIAN del proveedor.
+    if (
+      cand.pairs.length === 0 &&
+      cand.exactAmt &&
+      cand.ivaMatch &&
+      totalSameAmountExpenseClusters > dianDocCountForCp
+    ) {
+      extraLines.push(...cand.lines);
+      unnumberedNotes.push({ base: cand.base });
+      addedBases.add(cand.base);
+    }
+  }
+
+  // Señal 1c (Cross-NIT): Reembolso contabilizado bajo NIT de otro tercero (ej. empleado) que contiene
+  // exactamente el mismo prefijo+folio específico (p.length >= 2, f.length >= 3) e idéntico valor e IVA.
+  if (p.length >= 2 && f.length >= 3 && want.length >= 5) {
+    const crossNitByKey = new Map<string, IndexedLine[]>();
+    for (const l of indexed) {
+      if (!l.base || matchedBases.has(l.base) || addedBases.has(l.base)) continue;
+      if (l.nitK === cpNitK) continue;
+      if (
+        l.kind === "pago" ||
+        l.kind === "recaudo" ||
+        isPaymentOrTreasuryBase(l.base) ||
+        /^11/.test((l.cuenta || "").trim())
+      ) {
+        continue;
+      }
+      if (!(l.keys.has(want) || hasDocToken(l.blob, doc.prefijo, doc.folio))) continue;
+      const gKey = `${l.base}|${l.nitK}`;
+      const arr = crossNitByKey.get(gKey) || [];
+      arr.push(l);
+      crossNitByKey.set(gKey, arr);
+    }
+
+    for (const lines of crossNitByKey.values()) {
+      const base = lines[0].base;
+      const stats = analyzeVoucherCausation(base, lines, doc, false);
+      if (!stats.hasCoreCausation) continue;
+      const exactAmt =
+        Math.abs(stats.operationalAmount - dianTotal) <= 50 ||
+        Math.abs(stats.netExpIva - dianTotal) <= 50;
+      const ivaMatch = dianIva <= 0 || Math.abs(stats.netIvaDebit - dianIva) <= 50;
+      if (exactAmt && ivaMatch) {
+        extraLines.push(...lines);
+        typoNotes.push({
+          base,
+          token: numero(doc.prefijo, doc.folio),
+          crossNit: lines[0].nombre || lines[0].nit || "otro tercero",
+        });
+        addedBases.add(base);
+      }
+    }
+  }
+
+  return { extraLines, typoNotes, unnumberedNotes };
+}
+
+type DuplicateAssessment = {
+  isDuplicate: boolean;
+  count: number;
+  vouchers: VoucherCausationStats[];
+  sumOperational: number;
+  sumIva: number;
+  sameVoucherMultiple?: number;
+};
+
+function assessDuplicateCausation(
   comps: string[],
   doc: DianDoc,
   registro: IndexedLine[] = [],
   dianDocCountForCp: number = 1,
-): number {
-  if (!comps || comps.length <= 1) return comps.length;
+  grupo: string = "Recibido",
+  hasExplicitFolioMatch: boolean = true,
+): DuplicateAssessment {
+  const dianTotal = doc.total || 0;
+  const dianIva = doc.iva || 0;
+  const sale = isIssuedSale(doc, grupo);
+  const none: DuplicateAssessment = {
+    isDuplicate: false,
+    count: comps.length ? 1 : 0,
+    vouchers: [],
+    sumOperational: 0,
+    sumIva: 0,
+  };
 
-  // 1. Si en el reporte DIAN existen tantos (o más) documentos para este tercero y valor
-  // que comprobantes en libros (ej. varios reembolsos independientes o compras en el mes),
-  // cada documento ampara su propio comprobante y no constituyen doble registro.
-  if (dianDocCountForCp >= comps.length) {
-    return 1;
-  }
+  if (!comps || !comps.length) return none;
 
-  // 2. Reembolsos de gastos o legalizaciones de caja menor independientes:
-  // Si las líneas provienen de reembolsos o legalizaciones de caja menor diferentes,
-  // representan movimientos/gastos independientes de la operación, no duplicidad.
-  const isReembolsoOrCajaMenor = registro.some(
-    (l) =>
-      /\b(reembolso|reembol|caja\s*menor|legaliz|vi[aá]tico|anticipo\s*gasto)\b/i.test(l.descripcion) ||
-      /\b(reembolso|reembol|caja\s*menor|legaliz)\b/i.test(l.cruce || "")
-  );
-  if (isReembolsoOrCajaMenor) {
-    return 1;
-  }
-
-  // 3. Documentos soporte con no obligados:
-  // Si es documento soporte y no hay un número de factura específico repetido,
-  // representan adquisiciones independientes
-  if (isDocumentoSoporte(doc) || /soporte|no\s*obligado|adquisici/i.test(doc.tipo)) {
-    return 1;
-  }
-
-  // 4. Si es Documento Soporte electrónico (emisión P 004/005 + causación P 001/002)
-  if (isDocumentoSoporte(doc)) {
-    const f = stripZeros(doc.folio);
-    const emisionComps = comps.filter((c) => compFolio(c) === f);
-    const causacionComps = comps.filter((c) => !emisionComps.includes(c));
-    if ((emisionComps.length <= 1 && causacionComps.length <= 1) || comps.length <= 2) {
-      return 1;
+  // Caso especial: doble digitación dentro del MISMO comprobante (ej. 2 líneas idénticas de gasto + 2 de IVA en el mismo P 002)
+  if (comps.length === 1 && !sale && !isCreditNote(doc.tipo) && !isDocumentoSoporte(doc) && dianTotal > 0) {
+    const compLines = registro.filter((l) => l.base === comps[0]);
+    const stats = analyzeVoucherCausation(comps[0], compLines, doc, false);
+    if (stats.hasCoreCausation && stats.netExpIva >= dianTotal * 1.95) {
+      const mult = Math.round(stats.netExpIva / dianTotal);
+      const coreExpDebLines = compLines.filter(
+        (h) =>
+          h.debito > 0 &&
+          /^(5(?!315)|6|7|14|15|17)/.test((h.cuenta || "").trim()) &&
+          !isExplicitAssumedTaxLine(h),
+      );
+      const sameMultipleAmt = mult >= 2 && Math.abs(stats.netExpIva - dianTotal * mult) <= 50;
+      const sameMultipleIva = dianIva <= 0 || Math.abs(stats.netIvaDebit - dianIva * mult) <= 50;
+      if (sameMultipleAmt && sameMultipleIva && coreExpDebLines.length >= mult) {
+        return {
+          isDuplicate: true,
+          count: mult,
+          vouchers: [stats],
+          sumOperational: stats.netExpIva,
+          sumIva: stats.netIvaDebit,
+          sameVoucherMultiple: mult,
+        };
+      }
     }
+    return none;
   }
 
-  // 5. Si es Nota Crédito cruzada con la causación original o nota de devolución (ej. U 001 + P 001)
+  if (comps.length <= 1) return none;
+
+  // 1. Nota Crédito cruzada con la causación original o nota de devolución (ej. U 001 + P 001)
   if (isCreditNote(doc.tipo) || comps.some((c) => c.startsWith("U"))) {
     const notasU = comps.filter((c) => c.startsWith("U"));
     const facturasP = comps.filter((c) => !c.startsWith("U"));
     if (notasU.length <= 1 && facturasP.length <= 1) {
-      return 1;
+      return none;
     }
   }
 
-  // 6. Cruces con Anticipos (ej. Factura P 002 que cruza contra Anticipo previo P 002 con cuenta 1330 / ANT)
-  const hasAnticipo = registro.some(
-    (l) => /^(1330|2805)/.test(l.cuenta) || /\b(ant\d+|anticipo|amortiz)\b/i.test(l.descripcion),
-  );
-  const crucesSet = new Set(registro.map((l) => l.cruce).filter(Boolean));
-  if (hasAnticipo || crucesSet.size > 0) {
-    const anticipoBases = new Set(
-      registro
-        .filter((l) => /^(1330|2805)/.test(l.cuenta) || /\b(ant\d+|anticipo|amortiz)\b/i.test(l.descripcion))
-        .map((l) => comprobanteBase(l.comprobante)),
-    );
-    const nonAnticipoComps = comps.filter((c) => !anticipoBases.has(c));
-    if (nonAnticipoComps.length <= 1) {
-      return 1;
+  // 2. Documentos soporte con no obligados (emisión P 003/004/005 + causación retenciones P 001/002)
+  if (isDocumentoSoporte(doc) || /soporte|no\s*obligado|adquisici/i.test(doc.tipo)) {
+    const f = stripZeros(doc.folio);
+    const emisionComps = comps.filter((c) => compFolio(c) === f);
+    const causacionComps = comps.filter((c) => !emisionComps.includes(c));
+    if ((emisionComps.length <= 1 && causacionComps.length <= 1) || comps.length <= 2) {
+      return none;
     }
   }
 
-  // 7. Si uno de los comprobantes es egreso/pago (G / E / cuenta 11)
-  const egresoBases = new Set(
-    registro.filter((l) => /^(G|E)/i.test(l.comprobante) || /^11/i.test(l.cuenta)).map((l) => comprobanteBase(l.comprobante)),
+  // 3. Análisis real por partida doble en cada comprobante distinto (excluyendo egresos/recaudos G/R/11xx)
+  const nonTreasuryComps = comps.filter((c) => {
+    if (isPaymentOrTreasuryBase(c)) return false;
+    const cLines = registro.filter((l) => l.base === c);
+    const isAllTreasury =
+      cLines.length > 0 &&
+      cLines.every(
+        (l) =>
+          /^(G|E|R|CE|RC|EGR|REC|PAG)[\s\-_]/i.test(l.comprobante) ||
+          /^11/.test((l.cuenta || "").trim()),
+      );
+    return !isAllTreasury;
+  });
+  if (nonTreasuryComps.length <= 1) return none;
+
+  const statsList = nonTreasuryComps.map((base) =>
+    analyzeVoucherCausation(
+      base,
+      registro.filter((l) => l.base === base),
+      doc,
+      sale,
+    ),
   );
-  const nonEgresoComps = comps.filter((c) => !egresoBases.has(c));
-  if (nonEgresoComps.length <= 1) {
-    return 1;
+
+  const positiveCore = statsList.filter((s) => s.hasCoreCausation);
+  const reversals = statsList.filter((s) => s.isReversal);
+
+  // A. Caso principal (contabilidad completa con cuentas 5/6/7/14/15/17/2408 o 4xxx en ventas):
+  // Dos o más comprobantes debitan independientemente costo/gasto/activo/IVA para la misma factura.
+  // Esto captura P-004 + P-002 (Reembolso CM / Legalización) que doblaron el gasto y el IVA,
+  // mientras ignora reembolsos legítimos (como CM727) que solo debitan 2205 + 5315 para cancelar la CxP,
+  // y también ignora cruces de anticipo (1330/2805) o anulaciones con reversión.
+  if (positiveCore.length >= 2) {
+    const effectiveCount = positiveCore.length - reversals.length;
+    if (effectiveCount <= 1) return none;
+
+    const sumOperational = round2(positiveCore.reduce((s, v) => s + v.operationalAmount, 0));
+    const sumIva = round2(positiveCore.reduce((s, v) => s + Math.max(0, v.netIvaDebit), 0));
+
+    // Salvaguarda: si los comprobantes son causaciones parciales divididas que suman el valor de la factura, NO es duplicado
+    if (dianTotal > 0 && sumOperational <= dianTotal * 1.15) {
+      return none;
+    }
+
+    // Salvaguarda: solo perdonar por dianDocCountForCp cuando el cruce fue genérico (sin folio explícito)
+    if (!hasExplicitFolioMatch && dianDocCountForCp >= effectiveCount) {
+      return none;
+    }
+
+    return {
+      isDuplicate: true,
+      count: effectiveCount,
+      vouchers: positiveCore,
+      sumOperational,
+      sumIva,
+    };
   }
 
-  return comps.length;
+  // B. Si exactamente 1 comprobante tiene causación de costo/gasto/activo/IVA,
+  // los demás comprobantes son pagos (2205 débito), cruces de anticipo (1330), retenciones o tesorería → NO duplicado.
+  if (positiveCore.length === 1) {
+    return none;
+  }
+
+  // C. Auxiliar filtrado solo a cuentas por pagar (2205/2335 sin cuentas de gasto/IVA en el archivo):
+  const payableCreations = statsList.filter((s) => s.isPayableCreationOnly);
+  if (payableCreations.length >= 2) {
+    const sumOperational = round2(payableCreations.reduce((s, v) => s + v.operationalAmount, 0));
+    if (dianTotal > 0 && sumOperational <= dianTotal * 1.15) {
+      return none;
+    }
+    if (!hasExplicitFolioMatch && dianDocCountForCp >= payableCreations.length) {
+      return none;
+    }
+    return {
+      isDuplicate: true,
+      count: payableCreations.length,
+      vouchers: payableCreations,
+      sumOperational,
+      sumIva: 0,
+    };
+  }
+
+  return none;
 }
 
 function classifyRow(
@@ -863,11 +1444,16 @@ function classifyRow(
   registro: IndexedLine[],
   amount: number,
   dianDocCountForCp: number = 1,
+  grupo: string = "Recibido",
+  dupAssessment?: DuplicateAssessment,
 ): EstadoConciliacion {
   if (isNoise(doc) && !(doc.total > 0)) return "no_aplica";
   if (!registro.length) return isNoise(doc) ? "no_aplica" : "pendiente";
   const comps = uniqueRegistros(registro, isCreditNote(doc.tipo));
-  if (countDuplicateComps(comps, doc, registro, dianDocCountForCp) >= 2) return "duplicado";
+  const dup =
+    dupAssessment ||
+    assessDuplicateCausation(comps, doc, registro, dianDocCountForCp, grupo, true);
+  if (dup.isDuplicate) return "duplicado";
   const dianTotal = doc.total || 0;
   if (dianTotal > 0 && amount > 0) {
     const diff = Math.abs(dianTotal - amount);
@@ -1041,12 +1627,25 @@ export function conciliar(
   );
   const usedBases = new Set<string>();
 
-  // Contar documentos DIAN por tercero y valor para detectar legítimas operaciones múltiples (ej. reembolsos)
+  // Contar documentos DIAN por tercero y valor + indexar prefijos/folios conocidos por NIT
+  // para evitar robar facturas legítimas del mismo proveedor al buscar dobles causaciones con typo
   const dianCounts = new Map<string, number>();
+  const takenExactByNit = new Map<string, Set<string>>();
+  const takenFoliosByNit = new Map<string, Set<string>>();
   for (const d of dian) {
+    if (isNoise(d)) continue;
     const cp = counterpart(d, company.nit);
-    const k = `${nitKey(cp.nit)}_${Math.round(d.total || 0)}`;
+    const nk = nitKey(cp.nit);
+    const k = `${nk}_${Math.round(d.total || 0)}`;
     dianCounts.set(k, (dianCounts.get(k) || 0) + 1);
+    if (nk) {
+      const fStr = stripZeros(d.folio);
+      const pfStr = compact(d.prefijo) + fStr;
+      if (!takenExactByNit.has(nk)) takenExactByNit.set(nk, new Set<string>());
+      if (!takenFoliosByNit.has(nk)) takenFoliosByNit.set(nk, new Set<string>());
+      if (pfStr && pfStr !== "0") takenExactByNit.get(nk)!.add(pfStr);
+      if (fStr && fStr !== "0") takenFoliosByNit.get(nk)!.add(fStr);
+    }
   }
 
   const rows: ConciliacionRow[] = [];
@@ -1060,6 +1659,42 @@ export function conciliar(
       ? { lines: [], via: "", score: 0 }
       : collectHits(doc, indexed, grupo, cp.nit, takenExact);
 
+    // Buscar posibles segundas causaciones duplicadas (ej. factura ya causada en P-004 y vuelta a causar
+    // en P-002 de reembolso/legalización con error de prefijo como FEFB798 vs FEPB798, sin número o bajo otro NIT)
+    let dupDiscovery: DuplicateDiscoveryResult = {
+      extraLines: [],
+      typoNotes: [],
+      unnumberedNotes: [],
+    };
+    if (found.score >= 80 && found.lines.length > 0 && !isNoise(doc)) {
+      dupDiscovery = findDuplicateCausationHits(
+        doc,
+        indexed,
+        grupo,
+        cp.nit,
+        found.lines,
+        takenExactByNit,
+        takenFoliosByNit,
+        dianDocCountForCp,
+      );
+      if (dupDiscovery.extraLines.length > 0) {
+        const extraUnique = dupDiscovery.extraLines.filter(
+          (l) =>
+            !found.lines.some(
+              (x) =>
+                x.base === l.base &&
+                x.cuenta === l.cuenta &&
+                x.debito === l.debito &&
+                x.credito === l.credito &&
+                x.descripcion === l.descripcion,
+            ),
+        );
+        if (extraUnique.length > 0) {
+          found.lines = found.lines.concat(extraUnique);
+        }
+      }
+    }
+
     found.lines.forEach((h) => {
       if (h.base && found.score >= 80) usedBases.add(h.base);
     });
@@ -1067,15 +1702,72 @@ export function conciliar(
     const isNC = isCreditNote(doc.tipo);
     const registro = registroLines(doc, grupo, found.lines);
     const comps = uniqueRegistros(registro, isNC);
+    const hasExplicitFolioMatch =
+      found.score >= 80 && dupDiscovery.unnumberedNotes.length === 0;
+    const dupAssessment = assessDuplicateCausation(
+      comps,
+      doc,
+      registro,
+      dianDocCountForCp,
+      grupo,
+      hasExplicitFolioMatch,
+    );
     const bookEval = evaluateBookAmount(registro, doc.total || 0);
-    const totalSiigo = bookEval.amount;
-    const assumedTaxAmount = bookEval.assumedTaxAmount;
-    let estado = classifyRow(doc, registro, totalSiigo, dianDocCountForCp);
+    const totalSiigo =
+      dupAssessment.isDuplicate && dupAssessment.sumOperational > 0
+        ? dupAssessment.sumOperational
+        : bookEval.amount;
+    const assumedTaxAmount = dupAssessment.isDuplicate ? 0 : bookEval.assumedTaxAmount;
+    let estado = classifyRow(
+      doc,
+      registro,
+      totalSiigo,
+      dianDocCountForCp,
+      grupo,
+      dupAssessment,
+    );
     let alerta = "";
     let matchVia = found.via;
 
     if (estado === "duplicado") {
-      alerta = `Aparece en ${comps.length} comprobantes de causación distintos (${comps.join(", ")}).`;
+      const dupCompNames =
+        dupAssessment.vouchers.length > 0
+          ? dupAssessment.vouchers.map((v) => v.base)
+          : comps;
+      const excessBooks = round2(Math.max(0, totalSiigo - (doc.total || 0)));
+      const excessIva =
+        (doc.iva || 0) > 0 && dupAssessment.sumIva > (doc.iva || 0) + 1
+          ? round2(dupAssessment.sumIva - (doc.iva || 0))
+          : 0;
+      const noteParts: string[] = [];
+      for (const tn of dupDiscovery.typoNotes) {
+        if (tn.crossNit) {
+          noteParts.push(`${tn.base} bajo tercero "${tn.crossNit}"`);
+        } else {
+          noteParts.push(`digitada como ${tn.token} en ${tn.base}`);
+        }
+      }
+      for (const un of dupDiscovery.unnumberedNotes) {
+        noteParts.push(`sin N° de factura en ${un.base} con mismo NIT y valor`);
+      }
+      const noteSuffix = noteParts.length ? ` — ${noteParts.join("; ")}` : "";
+      const excessSuffix =
+        excessBooks > 0
+          ? ` Sobrecosto en libros: $${excessBooks.toLocaleString("es-CO")}${
+              excessIva > 0
+                ? ` (incluye $${excessIva.toLocaleString("es-CO")} de IVA descontable duplicado)`
+                : ""
+            }.`
+          : "";
+
+      if (dupAssessment.sameVoucherMultiple) {
+        alerta = `Causada ${dupAssessment.sameVoucherMultiple} veces dentro del mismo comprobante (${dupCompNames[0]}).${excessSuffix}`;
+      } else {
+        alerta = `Doble causación en ${dupCompNames.length} comprobantes (${dupCompNames.join(" y ")}${noteSuffix}).${excessSuffix}`;
+      }
+      if (noteParts.length) {
+        matchVia = `${matchVia}+doble causación`;
+      }
     } else if (found.score === 40) {
       estado = "posible_typo";
       const token = found.via.replace("posible digitación ", "");
@@ -1767,7 +2459,7 @@ export function conciliar(
       pctRecibidos: recibidos.length ? conciliadosRec.length / recibidos.length : 0,
       pctConciliado: op.length ? (op.filter((r) => r.estado === "conciliado").length + totalizados) / op.length : 0,
       cola,
-      valorCola: colaRows.reduce((s, r) => s + Math.abs(r.totalDian), 0),
+      valorCola: round2(colaRows.reduce((s, r) => s + Math.abs(r.totalDian), 0)),
     },
   };
 }

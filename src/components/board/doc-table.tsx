@@ -899,13 +899,13 @@ export function DocTable({
                           ? "bg-sky-100 text-sky-950 border-sky-400 dark:bg-sky-950/70 dark:text-sky-200 dark:border-sky-700/60"
                           : insight.tipo === "comision_bancaria"
                           ? "bg-emerald-100 text-emerald-950 border-emerald-400 dark:bg-emerald-950/70 dark:text-emerald-200 dark:border-emerald-700/60"
-                          : insight.tipo === "riesgo_fiscal_radian"
+                          : insight.tipo === "riesgo_fiscal_radian" || insight.tipo === "posible_duplicado"
                           ? "bg-rose-100 text-rose-950 border-rose-300 dark:bg-rose-950/70 dark:text-rose-200 dark:border-rose-700/60 font-extrabold"
                           : "bg-teal-100 text-teal-950 border-teal-400 dark:bg-teal-950/70 dark:text-teal-200 dark:border-teal-700/60",
                       )}
                       title={insight.detalle}
                     >
-                      {insight.tipo === "riesgo_fiscal_radian" ? (
+                      {insight.tipo === "riesgo_fiscal_radian" || insight.tipo === "posible_duplicado" ? (
                         <AlertTriangle className="size-2.5 shrink-0 text-rose-600 dark:text-rose-400" />
                       ) : insight.tipo === "contado_exento" || insight.tipo === "retencion_asumida" ? (
                         <ShieldCheck className="size-2.5 shrink-0 text-emerald-600 dark:text-emerald-400" />
@@ -978,7 +978,15 @@ export function DocTable({
                       </div>
                     ) : null}
                     {r.alerta ? (
-                      r.estado === "posible_typo" ? (
+                      r.estado === "duplicado" ? (
+                        <div
+                          className="mt-1 inline-flex items-start gap-1 rounded-md bg-rose-50 dark:bg-rose-950/60 px-2 py-0.5 text-[11px] font-semibold text-rose-900 dark:text-rose-200 border border-rose-200/90 dark:border-rose-700/60 leading-snug select-text max-w-full shadow-2xs"
+                          title={r.alerta}
+                        >
+                          <AlertTriangle className="size-3 text-rose-600 dark:text-rose-400 shrink-0 mt-0.5" />
+                          <span className="line-clamp-2">{r.alerta}</span>
+                        </div>
+                      ) : r.estado === "posible_typo" ? (
                         <div
                           className="mt-1 inline-flex items-center gap-1 rounded-md bg-amber-50 dark:bg-amber-950/60 px-2 py-0.5 text-[11px] font-medium text-amber-900 dark:text-amber-200 border border-amber-200/90 dark:border-amber-700/60 leading-snug select-text max-w-full shadow-2xs"
                           title={r.alerta}
